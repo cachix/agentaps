@@ -12,13 +12,17 @@ impl Workspace {
     pub(in crate::app) fn render_conversation(
         &self,
         mut chat: Div,
-        project_index: usize,
-        agent_index: usize,
+        session: SessionLocation,
         pane_width: f32,
+        #[cfg(target_os = "linux")] compact_app: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let palette = theme::palette(cx);
+        let SessionLocation {
+            project_index,
+            agent_index,
+        } = session;
         let compact_header = pane_width < 600. * self.font_scale;
         let compact_footer = pane_width < 600. * self.font_scale;
         let project = &self.projects[project_index];
@@ -306,6 +310,26 @@ impl Workspace {
                         }),
                     )
                     .min_w(px(220.));
+                #[cfg(target_os = "linux")]
+                let menu = if menu_view
+                    .read(cx)
+                    .displays
+                    .get(&agent_id)
+                    .is_some_and(|d| d.attached)
+                {
+                    let view = menu_view.clone();
+                    Self::app_window_menu(&menu_view, menu, pane_id, agent_id, cx).item(
+                        PopupMenuItem::new("Open another app…").on_click(move |_, window, cx| {
+                            view.update(cx, |this, cx| {
+                                if this.activate_session_pane(pane_id, agent_id, cx) {
+                                    this.open_launcher(agent_id, window, cx);
+                                }
+                            });
+                        }),
+                    )
+                } else {
+                    menu
+                };
                 Self::pane_menu_items(
                     menu.item(PopupMenuItem::separator()),
                     pane_id,
@@ -401,7 +425,38 @@ impl Workspace {
                                 }
                             }))
                     }),
-            )
+            );
+        #[cfg(target_os = "linux")]
+        let project_controls = project_controls.when(
+            self.app_available(SessionLocation {
+                project_index,
+                agent_index,
+            }),
+            |d| {
+                let id = agent.config.id;
+                let display = self.displays.get(&id);
+                let label = if compact_app {
+                    "Back to chat".to_owned()
+                } else if let Some(panel) = display
+                    .filter(|d| d.attached && !d.showing)
+                    .and_then(|d| d.panel.as_ref())
+                {
+                    format!("Apps ({})", panel.read(cx).windows().len())
+                } else {
+                    "Apps".to_owned()
+                };
+                d.child(
+                    Button::new(("session-apps", id))
+                        .compact()
+                        .label(label)
+                        .selected(self.displays.get(&id).is_some_and(|d| d.showing))
+                        .on_click(self.pane_listener(cx, move |this, _, window, cx| {
+                            this.toggle_apps(id, window, cx)
+                        })),
+                )
+            },
+        );
+        let project_controls = project_controls
             .child(session_menu)
             .child(self.pane_close_button(cx));
         chat = chat.child(
@@ -419,6 +474,21 @@ impl Workspace {
                 .child(agent_controls)
                 .child(project_controls),
         );
+        #[cfg(target_os = "linux")]
+        {
+            chat = chat.children(self.launcher_row(agent.config.id, cx));
+            if compact_app
+                && let Some(panel) = self.session_window_panel(
+                    SessionLocation {
+                        project_index,
+                        agent_index,
+                    },
+                    cx,
+                )
+            {
+                return chat.child(div().flex_1().min_h_0().child(panel));
+            }
+        }
         let pane_id = self.pane_id;
         let agent_id = agent.config.id;
         let view = cx.entity().clone();

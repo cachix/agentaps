@@ -133,7 +133,7 @@ fn restored_turn_continues_automatically_before_queued_work() {
     ];
     let (tx, rx) = mpsc::channel();
     restored.connection =
-        Some(Connection::spawn(1, &command, Path::new("/"), None, None, tx).unwrap());
+        Some(Connection::spawn(1, &command, Path::new("/"), None, None, &[], tx).unwrap());
     restored.recovery_due = Some(Instant::now() - Duration::from_secs(1));
 
     assert!(restored.auto_continue_interrupted_turn());
@@ -501,7 +501,7 @@ fn fork_supplies_only_active_conversation_to_first_prompt() {
     ];
     let (events_tx, events_rx) = mpsc::channel();
     fork.connection =
-        Some(Connection::spawn(2, &command, Path::new("/"), None, None, events_tx).unwrap());
+        Some(Connection::spawn(2, &command, Path::new("/"), None, None, &[], events_tx).unwrap());
 
     fork.start_prompt("New direction".into()).unwrap();
     let Event::Message { value, .. } = events_rx.recv_timeout(Duration::from_secs(2)).unwrap()
@@ -751,7 +751,7 @@ fn claude_refresh_lock_retries_prompt_once_without_duplicating_user_message() {
     ];
     let (events_tx, events_rx) = mpsc::channel();
     agent.connection =
-        Some(Connection::spawn(1, &command, Path::new("/"), None, None, events_tx).unwrap());
+        Some(Connection::spawn(1, &command, Path::new("/"), None, None, &[], events_tx).unwrap());
     agent.start_prompt("Please help".into()).unwrap();
     let Event::Message { value: first, .. } =
         events_rx.recv_timeout(Duration::from_secs(2)).unwrap()
@@ -851,7 +851,7 @@ fn claude_refresh_lock_retries_session_setup() {
     ];
     let (events_tx, events_rx) = mpsc::channel();
     agent.connection =
-        Some(Connection::spawn(1, &command, Path::new("/"), None, None, events_tx).unwrap());
+        Some(Connection::spawn(1, &command, Path::new("/"), None, None, &[], events_tx).unwrap());
     SessionController::start_new_session(&mut agent, Path::new("/"));
     let Event::Message { value: first, .. } =
         events_rx.recv_timeout(Duration::from_secs(2)).unwrap()
@@ -903,7 +903,7 @@ fn queued_prompts_reach_the_agent_in_order_after_each_turn() {
     ];
     let (events_tx, events_rx) = mpsc::channel();
     agent.connection =
-        Some(Connection::spawn(1, &command, Path::new("/"), None, None, events_tx).unwrap());
+        Some(Connection::spawn(1, &command, Path::new("/"), None, None, &[], events_tx).unwrap());
     agent.config.pending_prompts = vec!["First".into(), "!printf '%s' hi".into()];
 
     assert!(!agent.start_next_queued_prompt());
@@ -998,7 +998,10 @@ fn empty_sessions_are_not_restored() {
 }
 
 #[cfg(unix)]
-fn echo_requests(agent: &mut SessionController) -> mpsc::Receiver<Event> {
+fn echo_requests(
+    agent: &mut SessionController,
+    environment: &[(String, String)],
+) -> mpsc::Receiver<Event> {
     let (tx, rx) = mpsc::channel();
     agent.connection = Some(
         Connection::spawn(
@@ -1011,6 +1014,7 @@ fn echo_requests(agent: &mut SessionController) -> mpsc::Receiver<Event> {
             Path::new("/"),
             None,
             None,
+            environment,
             tx,
         )
         .unwrap(),
@@ -1033,8 +1037,11 @@ fn local_session_skill_uses_negotiated_context_and_stays_out_of_user_messages() 
         for embed in [false, true] {
             let mut agent = agent(version);
             agent.accepts_embedded_context = embed;
-            let incoming = echo_requests(&mut agent);
-            for prompt in ["Open a new session", "What can you do?"] {
+            let incoming = echo_requests(
+                &mut agent,
+                &[("AGENTAPS_APP_SOCKET".into(), "agentaps-test".into())],
+            );
+            for prompt in ["Open my editor in this pane", "Open a new session"] {
                 agent.start_prompt(prompt.into()).unwrap();
                 let request = next_request(&incoming);
                 let blocks = request["params"]["prompt"].as_array().unwrap();
@@ -1050,6 +1057,7 @@ fn local_session_skill_uses_negotiated_context_and_stays_out_of_user_messages() 
                     skill["text"].as_str().unwrap()
                 };
                 assert!(instructions.contains("agentaps new-session"));
+                assert!(instructions.contains("`agentaps app PROGRAM [ARGUMENT ...]`"));
                 match version {
                     ProtocolVersion::V1 => {
                         serde_json::from_value::<agent_client_protocol_schema::v1::PromptRequest>(
@@ -1102,7 +1110,7 @@ fn context_reset_keeps_live_agent_and_restores_settings_before_prompts() {
                 "options":[{"value":"default","name":"Default"},{"value":"plan","name":"Plan"}]}
         ]);
         update_config_options(&mut session, &options);
-        let rx = echo_requests(&mut session);
+        let rx = echo_requests(&mut session, &[]);
         session.next_request_id = 20;
         session.reset_context(Path::new("/")).unwrap();
         assert_eq!(next_request(&rx)["method"], "session/new");
@@ -1178,7 +1186,7 @@ fn context_reset_restores_legacy_modes_and_handles_setting_errors() {
         {"id":"default","name":"Default"},{"id":"auto","name":"Auto"}
     ]});
     update_session_modes(&mut session, &modes);
-    let rx = echo_requests(&mut session);
+    let rx = echo_requests(&mut session, &[]);
     session.reset_context(Path::new("/")).unwrap();
     assert_eq!(next_request(&rx)["method"], "session/new");
     let mut defaults = modes.clone();
@@ -1220,7 +1228,7 @@ fn context_reset_skips_unavailable_selections_and_clears_pending_state_on_failur
             {"id":"reasoning_effort","currentValue":"high","options":[{"value":"high","name":"High"}]}
         ]),
     );
-    let rx = echo_requests(&mut session);
+    let rx = echo_requests(&mut session, &[]);
     session.reset_context(Path::new("/")).unwrap();
     assert_eq!(next_request(&rx)["method"], "session/new");
     session.handle_message(Path::new("/"), &json!({"id":2,"result":{
@@ -1277,7 +1285,7 @@ fn v2_resume_requests_history_and_rebuilds_the_view_from_harness_replay() {
     session.status = Status::Connecting;
     session.log(Role::Agent, "Stale view");
     session.config.prompt_history.push("Stale request".into());
-    let rx = echo_requests(&mut session);
+    let rx = echo_requests(&mut session, &[]);
     SessionController::resume_session(
         &mut session,
         Path::new("/"),
@@ -1329,7 +1337,7 @@ fn unsubmitted_fork_reloads_its_source_after_restart_without_saving_a_transcript
         serde_json::from_slice(&bytes).unwrap(),
         ImageStore::for_tests(),
     );
-    let rx = echo_requests(&mut fork);
+    let rx = echo_requests(&mut fork, &[]);
     fork.handle_message(
         Path::new("/"),
         &json!({"id":1,"result":{"protocolVersion":2,"info":{"name":"fixture","version":"1"},"capabilities":{"session":{}}}}),
@@ -1420,7 +1428,16 @@ fn harness_history_reloads_after_restart() {
         let (tx, rx) = mpsc::channel();
         let mut session = SessionController::new(config, ImageStore::for_tests());
         session.connection = Some(
-            Connection::spawn(session.config.id, &command, temp.path(), None, None, tx).unwrap(),
+            Connection::spawn(
+                session.config.id,
+                &command,
+                temp.path(),
+                None,
+                None,
+                &[],
+                tx,
+            )
+            .unwrap(),
         );
         session
             .send(
@@ -1570,7 +1587,7 @@ fn prompts_send_saved_images_to_agents_that_accept_them() {
     ];
     let (events_tx, events_rx) = mpsc::channel();
     agent.connection =
-        Some(Connection::spawn(1, &command, Path::new("/"), None, None, events_tx).unwrap());
+        Some(Connection::spawn(1, &command, Path::new("/"), None, None, &[], events_tx).unwrap());
     agent.start_prompt(prompt).unwrap();
     let Event::Message { value, .. } = events_rx.recv_timeout(Duration::from_secs(2)).unwrap()
     else {
@@ -1581,7 +1598,7 @@ fn prompts_send_saved_images_to_agents_that_accept_them() {
         json!([
             {"type":"text","text":"What is this?"},
             {"type":"image","mimeType":"image/png","data":"cGl4ZWxz"},
-            crate::cli::skill_context(false)
+            crate::cli::skill_context(false, false)
         ])
     );
     let sent = agent.messages.last().unwrap();
@@ -1605,7 +1622,7 @@ fn prompts_send_saved_images_to_agents_that_accept_them() {
         value["params"]["prompt"],
         json!([
             {"type":"image","mimeType":"image/jpeg","data":"cGhvdG8="},
-            crate::cli::skill_context(false)
+            crate::cli::skill_context(false, false)
         ])
     );
 }
@@ -1699,7 +1716,7 @@ fn prompts_embed_text_files_and_link_the_rest() {
     ];
     let (events_tx, events_rx) = mpsc::channel();
     agent.connection =
-        Some(Connection::spawn(1, &command, Path::new("/"), None, None, events_tx).unwrap());
+        Some(Connection::spawn(1, &command, Path::new("/"), None, None, &[], events_tx).unwrap());
     let sent = || {
         let Event::Message { value, .. } = events_rx.recv_timeout(Duration::from_secs(2)).unwrap()
         else {
@@ -1714,7 +1731,7 @@ fn prompts_embed_text_files_and_link_the_rest() {
         sent(),
         json!([
             {"type":"text","text":"Read these"}, link(&notes), link(&archive),
-            crate::cli::skill_context(false)
+            crate::cli::skill_context(false, false)
         ])
     );
     assert_eq!(
@@ -1737,7 +1754,7 @@ fn prompts_embed_text_files_and_link_the_rest() {
                 "uri":"file:///project/notes.md","mimeType":"text/plain","text":"# Notes"
             }},
             link(&archive),
-            crate::cli::skill_context(true)
+            crate::cli::skill_context(true, false)
         ])
     );
     assert_eq!(
@@ -1871,8 +1888,9 @@ fn voice_prompts_send_audio_bytes_and_transcription_instructions() {
             "while IFS= read -r line; do printf '%s\\n' \"$line\"; done".into(),
         ];
         let (events_tx, events_rx) = mpsc::channel();
-        agent.connection =
-            Some(Connection::spawn(1, &command, Path::new("/"), None, None, events_tx).unwrap());
+        agent.connection = Some(
+            Connection::spawn(1, &command, Path::new("/"), None, None, &[], events_tx).unwrap(),
+        );
         agent
             .start_prompt(Prompt {
                 files: vec![ChatFile {

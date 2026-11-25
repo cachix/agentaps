@@ -7,6 +7,8 @@ use gpui_kit::{MouseMoveEvent, MouseUpEvent};
 #[derive(Clone)]
 struct PaneResize {
     split_id: u64,
+    #[cfg(target_os = "linux")]
+    window_panel: Option<Entity<crate::wayland::WindowPanel>>,
     direction: Direction,
     bounds: std::rc::Rc<std::cell::Cell<Bounds<gpui_kit::Pixels>>>,
 }
@@ -14,6 +16,56 @@ struct PaneResize {
 impl Render for PaneResize {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()
+    }
+}
+
+impl PaneResize {
+    fn handle(self, offset: f32, palette: theme::Palette) -> gpui_kit::Div {
+        let right = self.direction == Direction::Right;
+        div()
+            .absolute()
+            .when(right, |divider| {
+                divider
+                    .left(px(offset))
+                    .top_0()
+                    .w(px(crate::panes::DIVIDER))
+                    .h_full()
+            })
+            .when(!right, |divider| {
+                divider
+                    .top(px(offset))
+                    .left_0()
+                    .h(px(crate::panes::DIVIDER))
+                    .w_full()
+            })
+            .bg(palette.color(BORDER))
+            .child(
+                div()
+                    .id(("pane-divider", self.split_id))
+                    .absolute()
+                    .occlude()
+                    .when(right, |target| {
+                        target
+                            .left(px(-2.5))
+                            .top_0()
+                            .w(px(6.))
+                            .h_full()
+                            .cursor_ew_resize()
+                    })
+                    .when(!right, |target| {
+                        target
+                            .top(px(-2.5))
+                            .left_0()
+                            .h(px(6.))
+                            .w_full()
+                            .cursor_ns_resize()
+                    })
+                    .hover(|style| style.bg(palette.color(ACCENT).opacity(0.3)))
+                    .on_drag(self, move |drag, _, _, cx| {
+                        cx.stop_propagation();
+                        cx.new(|_| drag.clone())
+                    }),
+            )
     }
 }
 
@@ -108,6 +160,12 @@ impl Workspace {
     pub(in crate::app) fn pane_controls(&self, cx: &Context<Self>) -> Div {
         let id = self.pane_id;
         let view = cx.entity();
+        #[cfg(target_os = "linux")]
+        let app_session = self.view.displayed_session().and_then(|session| {
+            let agent = &self.projects[session.project_index].agents[session.agent_index].config;
+            (agent.terminal && self.displays.get(&agent.id).is_some_and(|d| d.attached))
+                .then_some(agent.id)
+        });
         div()
             .flex()
             .items_center()
@@ -120,6 +178,13 @@ impl Workspace {
                     .accessibility_label("Pane actions")
                     .tooltip("Pane actions")
                     .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                        #[cfg(target_os = "linux")]
+                        let menu = if let Some(agent) = app_session {
+                            Self::app_window_menu(&view, menu, id, agent, cx)
+                                .item(PopupMenuItem::separator())
+                        } else {
+                            menu
+                        };
                         Self::pane_menu_items(menu, id, &view, cx)
                     }),
             )
@@ -146,7 +211,35 @@ impl Workspace {
                 let bounds = self.pane_bounds.entry(id).or_default().clone();
                 let content = self
                     .with_pane(id, cx, |this, cx| {
-                        this.conversation.viewport_height = height;
+                        #[cfg(target_os = "linux")]
+                        let panel = this
+                            .view
+                            .displayed_session()
+                            .and_then(|session| this.session_window_panel(session, cx));
+                        #[cfg(target_os = "linux")]
+                        let side_by_side = width >= 720.;
+                        #[cfg(target_os = "linux")]
+                        let compact_app = panel.is_some() && !side_by_side;
+                        #[cfg(target_os = "linux")]
+                        let panel = panel.filter(|_| {
+                            side_by_side
+                                && this.view.displayed_session().is_some_and(|s| {
+                                    !this.projects[s.project_index].agents[s.agent_index]
+                                        .config
+                                        .terminal
+                                })
+                        });
+                        #[cfg(target_os = "linux")]
+                        let (chat_width, chat_height) = if let Some(panel) = &panel {
+                            let minimum = crate::panes::MIN_WIDTH / (width - crate::panes::DIVIDER);
+                            let ratio = panel.read(cx).split_fraction.clamp(minimum, 1. - minimum);
+                            ((width - crate::panes::DIVIDER) * ratio, height)
+                        } else {
+                            (width, height)
+                        };
+                        #[cfg(not(target_os = "linux"))]
+                        let (chat_width, chat_height) = (width, height);
+                        this.conversation.viewport_height = chat_height;
                         this.conversation.resize_composers(this.font_scale, cx);
                         let chat = div()
                             .flex_1()
@@ -159,14 +252,48 @@ impl Workspace {
                             this.render_picker(chat, cx)
                         } else if let Some(session) = this.view.displayed_session() {
                             this.sync_chat_rows(session.project_index, session.agent_index);
-                            this.render_conversation(
+                            let conversation = this.render_conversation(
                                 chat,
-                                session.project_index,
-                                session.agent_index,
-                                width,
+                                session,
+                                chat_width,
+                                #[cfg(target_os = "linux")]
+                                compact_app,
                                 window,
                                 cx,
-                            )
+                            );
+                            #[cfg(target_os = "linux")]
+                            if let Some(panel) = panel {
+                                let divider = PaneResize {
+                                    split_id: id,
+                                    direction: Direction::Right,
+                                    bounds: bounds.clone(),
+                                    window_panel: Some(panel.clone()),
+                                }
+                                .handle(chat_width, palette);
+                                return div()
+                                    .size_full()
+                                    .relative()
+                                    .flex()
+                                    .child(
+                                        div()
+                                            .w(px(chat_width))
+                                            .h(px(chat_height))
+                                            .flex_shrink_0()
+                                            .overflow_hidden()
+                                            .child(conversation.size_full()),
+                                    )
+                                    .child(div().flex_shrink_0().w(px(crate::panes::DIVIDER)))
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .min_w_0()
+                                            .min_h_0()
+                                            .overflow_hidden()
+                                            .child(panel),
+                                    )
+                                    .child(divider);
+                            }
+                            conversation
                         } else {
                             chat.child(
                                 div()
@@ -292,57 +419,14 @@ impl Workspace {
                 let bounds = self.pane_bounds.entry(*id).or_default().clone();
                 let split_id = *id;
                 let direction = *direction;
-                let divider = div()
-                    .absolute()
-                    .when(right, |divider| {
-                        divider
-                            .left(px(a))
-                            .top_0()
-                            .w(px(crate::panes::DIVIDER))
-                            .h_full()
-                    })
-                    .when(!right, |divider| {
-                        divider
-                            .top(px(a))
-                            .left_0()
-                            .h(px(crate::panes::DIVIDER))
-                            .w_full()
-                    })
-                    .bg(palette.color(BORDER))
-                    .child(
-                        div()
-                            .id(("pane-divider", split_id))
-                            .absolute()
-                            .occlude()
-                            .when(right, |target| {
-                                target
-                                    .left(px(-2.5))
-                                    .top_0()
-                                    .w(px(6.))
-                                    .h_full()
-                                    .cursor_ew_resize()
-                            })
-                            .when(!right, |target| {
-                                target
-                                    .top(px(-2.5))
-                                    .left_0()
-                                    .h(px(6.))
-                                    .w_full()
-                                    .cursor_ns_resize()
-                            })
-                            .hover(|style| style.bg(palette.color(ACCENT).opacity(0.3)))
-                            .on_drag(
-                                PaneResize {
-                                    split_id,
-                                    direction,
-                                    bounds: bounds.clone(),
-                                },
-                                move |drag, _, _, cx| {
-                                    cx.stop_propagation();
-                                    cx.new(|_| drag.clone())
-                                },
-                            ),
-                    );
+                let divider = PaneResize {
+                    split_id,
+                    direction,
+                    bounds: bounds.clone(),
+                    #[cfg(target_os = "linux")]
+                    window_panel: None,
+                }
+                .handle(a, palette);
                 div()
                     .id(("pane-split", split_id))
                     .w(px(width))
@@ -530,6 +614,28 @@ impl Workspace {
                 cx.listener(|this, event: &DragMoveEvent<PaneResize>, _, cx| {
                     let drag = event.drag(cx);
                     let bounds = drag.bounds.get();
+                    #[cfg(target_os = "linux")]
+                    if let Some(panel) = drag.window_panel.clone() {
+                        let (position, length) = match drag.direction {
+                            Direction::Right => {
+                                (event.event.position.x - bounds.left(), bounds.size.width)
+                            }
+                            Direction::Down => {
+                                (event.event.position.y - bounds.top(), bounds.size.height)
+                            }
+                        };
+                        let length = f32::from(length) - crate::panes::DIVIDER;
+                        if length >= 2. * crate::panes::MIN_WIDTH {
+                            panel.update(cx, |panel, _| {
+                                panel.split_fraction = (f32::from(position) / length).clamp(
+                                    crate::panes::MIN_WIDTH / length,
+                                    1. - crate::panes::MIN_WIDTH / length,
+                                )
+                            });
+                            cx.notify();
+                        }
+                        return;
+                    }
                     let (position, size) = match drag.direction {
                         Direction::Right => {
                             (event.event.position.x - bounds.origin.x, bounds.size.width)

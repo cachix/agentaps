@@ -7,6 +7,7 @@ pub(super) enum Shortcut {
     FocusPane(PaneSide),
     QuickOpen,
     ToggleTerminal,
+    ReturnFromApp,
     NewSession,
     OpenSettings,
     ToggleSidebar,
@@ -40,13 +41,14 @@ pub(super) enum Shortcut {
 }
 
 impl Shortcut {
-    pub(super) const ALL: [Self; 36] = [
+    pub(super) const ALL: [Self; 37] = [
         Self::FocusPane(PaneSide::Left),
         Self::FocusPane(PaneSide::Down),
         Self::FocusPane(PaneSide::Up),
         Self::FocusPane(PaneSide::Right),
         Self::QuickOpen,
         Self::ToggleTerminal,
+        Self::ReturnFromApp,
         Self::NewSession,
         Self::OpenSettings,
         Self::ToggleSidebar,
@@ -87,6 +89,7 @@ impl Shortcut {
             Self::FocusPane(PaneSide::Right) => "focus_pane_right",
             Self::QuickOpen => "quick_open",
             Self::ToggleTerminal => "toggle_terminal",
+            Self::ReturnFromApp => "return_from_app",
             Self::NewSession => "new_session",
             Self::OpenSettings => "open_settings",
             Self::ToggleSidebar => "toggle_sidebar",
@@ -129,6 +132,7 @@ impl Shortcut {
             Self::FocusPane(PaneSide::Right) => "Focus pane right",
             Self::QuickOpen => "New session in folder",
             Self::ToggleTerminal => "Show or hide the session terminal",
+            Self::ReturnFromApp => "Return from an embedded app",
             Self::NewSession => "New session",
             Self::OpenSettings => "Open settings",
             Self::ToggleSidebar => "Show or hide sidebar",
@@ -164,10 +168,11 @@ impl Shortcut {
     }
 
     pub(super) fn available(self) -> bool {
-        (!matches!(
-            self,
-            Self::Quit | Self::Minimize | Self::Hide | Self::HideOthers
-        ) || cfg!(target_os = "macos"))
+        (self != Self::ReturnFromApp || cfg!(target_os = "linux"))
+            && (!matches!(
+                self,
+                Self::Quit | Self::Minimize | Self::Hide | Self::HideOthers
+            ) || cfg!(target_os = "macos"))
             && (self != Self::ToggleTerminal
                 || cfg!(all(
                     feature = "rio-terminal",
@@ -178,7 +183,8 @@ impl Shortcut {
     fn global(self) -> bool {
         !matches!(
             self,
-            Self::Send
+            Self::ReturnFromApp
+                | Self::Send
                 | Self::Newline
                 | Self::Previous
                 | Self::Next
@@ -258,6 +264,7 @@ impl Shortcut {
             Self::FocusPane(PaneSide::Up) => vec!["alt-up", "alt-k"],
             Self::FocusPane(PaneSide::Right) => vec!["alt-right", "alt-l"],
             Self::ToggleTerminal => vec!["ctrl-t"],
+            Self::ReturnFromApp => vec!["f6"],
             Self::Send => vec![match send_key {
                 SendKey::Enter => "enter",
                 SendKey::ShiftEnter => "shift-enter",
@@ -459,6 +466,32 @@ impl Workspace {
                 }
             }
             cx.notify();
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if Shortcut::ReturnFromApp
+            .keys(&self.key_bindings, self.send_key)
+            .iter()
+            .any(|key| matches(&event.keystroke, key))
+            && let Some(id) = self.displays.iter().find_map(|(id, d)| {
+                d.panel
+                    .as_ref()
+                    .filter(|p| p.read(cx).focused(window))
+                    .map(|_| *id)
+            })
+        {
+            self.toggle_apps(id, window, cx);
+            cx.stop_propagation();
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if self
+            .displays
+            .values()
+            .filter_map(|display| display.panel.as_ref())
+            .any(|panel| panel.read(cx).intercept(&event.keystroke, window))
+        {
+            cx.stop_propagation();
             return;
         }
         self.activate_keyboard_pane(window, cx);

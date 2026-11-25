@@ -281,10 +281,30 @@ impl Workspace {
             .terminals
             .get(&agent_id)
             .and_then(|terminal| terminal.height);
-        match Terminal::spawn(
-            TerminalOptions::new(shell, &project.path, style.clone()),
-            cx,
-        ) {
+        let options = TerminalOptions::new(shell, &project.path, style.clone());
+        #[cfg(target_os = "linux")]
+        let environment = {
+            let mut vars = Self::display_environment(
+                &mut self.displays,
+                agent_id,
+                crate::wayland::Launcher::Terminal,
+            );
+            if !vars.is_empty()
+                && let Ok(exe) = std::env::current_exe()
+                && let Some(bin) = exe.parent()
+            {
+                let path = std::env::var_os("PATH").unwrap_or_default();
+                if let Ok(path) = std::env::join_paths(
+                    std::iter::once(bin.to_owned()).chain(std::env::split_paths(&path)),
+                ) {
+                    vars.push(("PATH".into(), path.to_string_lossy().into_owned()));
+                }
+            }
+            vars
+        };
+        #[cfg(not(target_os = "linux"))]
+        let environment = Vec::new();
+        match Terminal::spawn_with_env(options, environment, cx) {
             Ok(entity) => {
                 entity.update(cx, |terminal, cx| terminal.focus(window, cx));
                 self.terminals.insert(
@@ -338,6 +358,13 @@ impl Workspace {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    pub(super) fn focused_shell(&self, window: &Window, cx: &App) -> Option<u64> {
+        self.terminals
+            .iter()
+            .find_map(|(id, t)| t.entity.focus_handle(cx).is_focused(window).then_some(*id))
+    }
+
     pub(super) fn terminal_focused(&self, window: &Window, cx: &App) -> bool {
         self.terminals
             .values()
@@ -359,6 +386,36 @@ impl Workspace {
         let pane_id = self.pane_id;
         let view = cx.entity();
         let shell = terminal.entity.downgrade();
+        #[cfg(target_os = "linux")]
+        let app_panel = self
+            .displays
+            .get(&agent_id)
+            .filter(|d| standalone && d.showing && d.attached)
+            .and_then(|d| d.panel.clone());
+        #[cfg(target_os = "linux")]
+        let app_visible = app_panel.is_some();
+        #[cfg(not(target_os = "linux"))]
+        let app_visible = false;
+        let toolbar = div().flex().items_center().gap_2().px_4().py_1();
+        #[cfg(target_os = "linux")]
+        let toolbar = toolbar.when(
+            standalone && self.displays.get(&agent_id).is_some_and(|d| d.attached),
+            |bar| {
+                bar.child(
+                    Button::new(("terminal-app", agent_id))
+                        .compact()
+                        .ghost()
+                        .label(if app_visible {
+                            "← Terminal"
+                        } else {
+                            "Return to app"
+                        })
+                        .on_click(self.pane_listener(cx, move |this, _, w, cx| {
+                            this.toggle_apps(agent_id, w, cx)
+                        })),
+                )
+            },
+        );
         Some(
             div()
                 .flex()
@@ -401,63 +458,67 @@ impl Workspace {
                         ),
                 )
                 .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_4()
-                        .py_1()
-                        .child(
-                            div()
-                                .flex_1()
-                                .text_xs()
-                                .text_color(palette.color(MUTED))
-                                .child(if alive {
-                                    "Terminal"
-                                } else {
-                                    "Terminal · shell exited"
-                                }),
-                        )
-                        .child(
-                            Button::new(("terminal-restart", agent_id))
-                                .ghost()
-                                .compact()
-                                .label("Restart")
-                                .on_click(self.pane_listener(cx, move |this, _, window, cx| {
-                                    this.start_terminal(agent_id, window, cx);
-                                })),
-                        )
-                        .child(
-                            Button::new(("terminal-stop", agent_id))
-                                .ghost()
-                                .compact()
-                                .label("Stop")
-                                .tooltip("Stop this terminal and its shell")
-                                .on_click(self.pane_listener(cx, move |this, _, window, cx| {
-                                    this.terminals.remove(&agent_id);
-                                    this.focus_session_input(window, cx);
-                                    cx.notify();
-                                })),
-                        )
-                        .when(!standalone, |header| {
-                            header.child(
-                                Button::new(("terminal-hide", agent_id))
+                    toolbar
+                        .when(!app_visible, |bar| {
+                            bar.child(
+                                div()
+                                    .flex_1()
+                                    .text_xs()
+                                    .text_color(palette.color(MUTED))
+                                    .child(if alive {
+                                        "Terminal"
+                                    } else {
+                                        "Terminal · shell exited"
+                                    }),
+                            )
+                            .child(
+                                Button::new(("terminal-restart", agent_id))
                                     .ghost()
                                     .compact()
-                                    .icon(IconName::Close)
-                                    .tooltip("Hide terminal, keeping its shell running")
+                                    .label("Restart")
                                     .on_click(self.pane_listener(
                                         cx,
                                         move |this, _, window, cx| {
-                                            this.toggle_terminal(agent_id, window, cx);
+                                            this.start_terminal(agent_id, window, cx);
                                         },
                                     )),
                             )
+                            .child(
+                                Button::new(("terminal-stop", agent_id))
+                                    .ghost()
+                                    .compact()
+                                    .label("Stop")
+                                    .tooltip("Stop this terminal and its shell")
+                                    .on_click(self.pane_listener(
+                                        cx,
+                                        move |this, _, window, cx| {
+                                            this.terminals.remove(&agent_id);
+                                            this.focus_session_input(window, cx);
+                                            cx.notify();
+                                        },
+                                    )),
+                            )
+                            .when(!standalone, |header| {
+                                header.child(
+                                    Button::new(("terminal-hide", agent_id))
+                                        .ghost()
+                                        .compact()
+                                        .icon(IconName::Close)
+                                        .tooltip("Hide terminal, keeping its shell running")
+                                        .on_click(self.pane_listener(
+                                            cx,
+                                            move |this, _, window, cx| {
+                                                this.toggle_terminal(agent_id, window, cx);
+                                            },
+                                        )),
+                                )
+                            })
                         })
+                        .when(app_visible, |bar| bar.child(div().flex_1()))
                         .when(standalone, |header| header.child(self.pane_controls(cx))),
                 )
-                .child(
-                    div()
+                .child({
+                    let shell_body = div()
                         .flex_1()
                         .min_h(px(0.))
                         .min_w(px(0.))
@@ -480,8 +541,23 @@ impl Workspace {
                                 }))
                                 .item(PopupMenuItem::separator());
                             Self::pane_menu_items(menu, pane_id, &view, cx)
-                        }),
-                ),
+                        });
+                    #[cfg(target_os = "linux")]
+                    let body = if let Some(panel) = app_panel {
+                        div()
+                            .flex_1()
+                            .min_h_0()
+                            .min_w(px(0.))
+                            .occlude()
+                            .child(panel)
+                            .into_any_element()
+                    } else {
+                        shell_body.into_any_element()
+                    };
+                    #[cfg(not(target_os = "linux"))]
+                    let body = shell_body;
+                    body
+                }),
         )
     }
 }

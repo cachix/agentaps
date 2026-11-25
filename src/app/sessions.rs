@@ -156,6 +156,10 @@ impl Workspace {
             return;
         }
 
+        #[cfg(target_os = "linux")]
+        if self.prepare_app_archive(session.project_index, Some(session.agent_index), window, cx) {
+            return;
+        }
         let source = &self.projects[session.project_index].agents[session.agent_index];
         let old_id = source.config.id;
         let new_id = self.next_agent_id;
@@ -371,6 +375,18 @@ impl Workspace {
             agent.status = Status::Idle;
             return;
         }
+        #[cfg(target_os = "linux")]
+        let environment = if project.ssh_host.is_none() {
+            Self::display_environment(
+                &mut self.displays,
+                agent_id,
+                crate::wayland::Launcher::Agent,
+            )
+        } else {
+            Vec::new()
+        };
+        #[cfg(not(target_os = "linux"))]
+        let environment = Vec::new();
         agent.status = Status::Connecting;
         agent.protocol = None;
         match Connection::spawn(
@@ -379,6 +395,7 @@ impl Workspace {
             &project.path,
             project.ssh_host.as_deref(),
             self.claude_executable.as_deref().map(Path::new),
+            &environment,
             self.events_tx.clone(),
         ) {
             Ok(connection) => {

@@ -67,7 +67,7 @@ default = ["rio-terminal"]
 rio-terminal = ["dep:gpui-rio"]
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
-gpui-rio = { version = "0.1.0", path = "crates/gpui-rio", optional = true }
+gpui-rio = { version = "0.1.1", path = "crates/gpui-rio", optional = true }
 
 [dev-dependencies]
 gpui-kit = { version = "=0.7.3", features = ["test-support"] }
@@ -80,6 +80,8 @@ exclude = ["web", "crates/gpui-kit-reqwest-compat"]
 libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+smithay = { version = "0.7", default-features = false, features = ["desktop", "renderer_pixman", "wayland_frontend"] }
+image = { version = "0.25", default-features = false }
 ashpd = { version = "=0.13.13", default-features = false, features = ["async-io", "settings"] }
 detect-desktop-environment = "=1.3.0"
 futures-util = "0.3"
@@ -96,3 +98,8 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSVi
 
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging"] }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+gtk4 = "0.11"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }

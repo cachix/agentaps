@@ -9,10 +9,13 @@ Notable changes to Agentaps are recorded here.
 - Focus adjacent panes with Alt+arrows or Alt+H/J/K/L. Open a terminal directly from the project picker.
 - Hold Alt and drag a desktop pane to swap it or place it beside another pane. Alt-right-drag resizes its nearest dividers.
 - Use pane menu icons to split a view, open a local terminal, or close the pane. The usage guide covers pane commands and drag gestures.
+- Enter a compatible Wayland app’s command and arguments in **Apps**, or run `agentaps app` from the local agent or terminal. A standalone terminal shows the app in its own pane and keeps the shell running.
 
 ### Fixed
 
 - Prevent the conversation link test from failing intermittently when a copy confirmation overlaps the next link.
+
+- Embedded Wayland apps regain keyboard focus after switching windows, reopen after hiding, and keep popup menus inside their pane.
 
 ### Changed
 

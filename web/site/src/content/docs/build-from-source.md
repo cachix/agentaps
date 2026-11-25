@@ -12,7 +12,7 @@ sudo apt-get install build-essential pkg-config \
   libfontconfig-dev libfreetype6-dev \
   libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libx11-dev \
   libxcb-shape0-dev libxcb-xfixes0-dev libxcb-randr0-dev libxcb-xinput-dev \
-  libegl1-mesa-dev libgles2-mesa-dev libglib2.0-dev libgtk-4-dev qt6-base-dev libasound2-dev
+  libegl1-mesa-dev libgles2-mesa-dev libglib2.0-dev libpixman-1-dev libgtk-4-dev qt6-base-dev libasound2-dev
 ```
 
 `libfontconfig-dev` supplies the native fontconfig dependency; a distro-packaged Rust fontconfig crate is not required.

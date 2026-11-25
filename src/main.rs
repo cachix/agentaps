@@ -28,6 +28,8 @@ mod shell_env;
 mod system_notifications;
 mod theme;
 mod theming;
+#[cfg(target_os = "linux")]
+mod wayland;
 
 fn main() -> std::process::ExitCode {
     use desktop_control::{DesktopControl, WindowCommand};
@@ -50,6 +52,7 @@ fn main() -> std::process::ExitCode {
 
     #[cfg(target_os = "linux")]
     match std::env::args().nth(1).as_deref() {
+        Some("app") => return wayland::launch::run(std::env::args_os().skip(2)),
         Some("--gtk-theme-probe") => theming::exit_after_probe(theming::Backend::Gtk),
         Some("--qt-theme-probe") => theming::exit_after_probe(theming::Backend::Qt),
         _ => {}

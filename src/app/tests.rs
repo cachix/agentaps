@@ -872,7 +872,8 @@ fn verify_cli_new_session(
             source.config.display_name = Some("Calling agent".into());
             source.config.custom_title = Some("Pane alpha".into());
             source.connection = Some(
-                Connection::spawn(1, &command, path, None, None, this.events_tx.clone()).unwrap(),
+                Connection::spawn(1, &command, path, None, None, &[], this.events_tx.clone())
+                    .unwrap(),
             );
             let connection_id = source.connection.as_ref().unwrap().id;
             this.projects = vec![ProjectView {
@@ -1072,7 +1073,7 @@ fn verify_resets_and_folder_moves_preserve_harness_references(
             };
             let (events_tx, _events_rx) = mpsc::channel();
             original.connection =
-                Some(Connection::spawn(1, &command, path, None, None, events_tx).unwrap());
+                Some(Connection::spawn(1, &command, path, None, None, &[], events_tx).unwrap());
             original.config.title = Some("Previous task".into());
             original.config.custom_title = Some("Previous session name".into());
             original.log(Role::User, "Previous conversation");
@@ -1400,7 +1401,7 @@ fn verify_key_bindings(workspace: &Entity<Workspace>, cx: &mut gpui_kit::VisualT
         assert!(this.settings.as_ref().unwrap().binding_error.is_some());
         assert_eq!(this.font_scale, scale);
     });
-    cx.simulate_keystrokes("f6");
+    cx.simulate_keystrokes("f11");
     cx.update(|_, cx| {
         let this = workspace.read(cx);
         assert_eq!(this.settings.as_ref().unwrap().recording, None);
@@ -1409,7 +1410,7 @@ fn verify_key_bindings(workspace: &Entity<Workspace>, cx: &mut gpui_kit::VisualT
             "recording must not execute the shortcut"
         );
     });
-    cx.simulate_keystrokes("f6");
+    cx.simulate_keystrokes("f11");
     assert_eq!(
         cx.update(|_, cx| workspace.read(cx).font_scale),
         scale + FONT_SCALE_STEP
@@ -2555,8 +2556,19 @@ fn verify_archiving_releases_and_reconnects_agents(
             let previous = this.projects[0].agents[0].connection.as_ref().unwrap().id;
             this.projects[0].agents[0].active_work = true;
             this.projects[0].agents[0].awaiting_response = true;
-            this.deferred_connections.push(901);
             this.set_view(WorkspaceView::Conversation(SessionLocation { project_index: 0, agent_index: 0 }), window, cx);
+            #[cfg(target_os = "linux")]
+            {
+                this.displays.insert(902, crate::wayland::SessionDisplay::with_test_window(window, cx));
+                this.archive_project(0, window, cx);
+                this.set_archived(0, 1, true, window, cx);
+                assert!(this.projects[0].agents.iter().all(|a| !a.config.archived));
+                assert_eq!(this.projects[0].agents[0].connection.as_ref().unwrap().id, previous);
+                assert!(this.displays[&902].showing);
+                this.displays.remove(&902);
+                this.set_view(WorkspaceView::Conversation(SessionLocation { project_index: 0, agent_index: 0 }), window, cx);
+            }
+            this.deferred_connections.push(901);
             this.set_archived(0, 0, true, window, cx);
             assert!(!this.deferred_connections.contains(&901));
             let archived = &this.projects[0].agents[0];

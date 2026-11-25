@@ -10,6 +10,7 @@
     dbus
     alsa-lib
     gtk4
+    pixman
     qt6.qtbase
     fontconfig
     freetype
