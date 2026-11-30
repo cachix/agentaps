@@ -6,6 +6,8 @@ Notable changes to Agentaps are recorded here.
 
 ### Added
 
+- Show or hide Agentaps from its tray menu or with `agentaps toggle`, including on Niri. The tray marks completed background sessions until viewed or acknowledged, even with notifications disabled.
+
 - Leave inline comments on lines or ranges in the desktop diff and send them to the selected agent in one prompt with file paths and line numbers.
 
 - Hover over Markdown links in desktop conversations to see their full destinations.

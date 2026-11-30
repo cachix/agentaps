@@ -1732,6 +1732,7 @@ fn verify_notifications_for_background_sessions(
                 this.agent_mut(agent_id).unwrap().0.status = Status::Done;
                 this.notify_attention(agent_id, before, window, cx);
                 this.agent_mut(agent_id).unwrap().0.status = Status::Idle;
+                this.poll_completions(window, cx);
             })
         })
     };
@@ -1808,8 +1809,29 @@ fn verify_notifications_for_background_sessions(
 
     cx.update(|_, cx| workspace.update(cx, |this, cx| this.set_notifications(false, cx)));
     let shown = cx.shown_system_notifications().len();
+    cx.deactivate_window();
     finish(401, cx);
+    finish(402, cx);
     assert_eq!(cx.shown_system_notifications().len(), shown);
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            assert_eq!(this.pending_completions, HashSet::from([401, 402]));
+            this.open_settings(window, cx);
+            window.activate_window();
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.poll_completions(window, cx);
+            assert_eq!(this.pending_completions, HashSet::from([401, 402]));
+            this.close_settings(window, cx);
+            this.poll_completions(window, cx);
+            assert_eq!(this.pending_completions, HashSet::from([401]));
+            this.acknowledge_completions(cx);
+            assert!(this.pending_completions.is_empty());
+        })
+    });
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| {
             this.open_settings(window, cx);
