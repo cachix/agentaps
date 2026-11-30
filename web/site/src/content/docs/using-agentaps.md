@@ -17,7 +17,17 @@ In the composer, **Enter** sends a prompt and **Ctrl+Enter** inserts a newline. 
 
 Use **Record** beside the attachment menu, then **Stop** and Send, to have an audio-capable agent transcribe and answer your spoken request. Recordings stop after two minutes. WAV, MP3, Ogg, FLAC, M4A, and WebM audio files can also be attached directly. Audio controls require the agent to advertise ACP audio support. When support is unavailable for Codex or Claude, hover Record for a link to the corresponding upstream pull request or issue.
 
+## System tray
+
+Assign `agentaps toggle` to a global shortcut to show or hide the running Agentaps window. On Niri, Agentaps moves to an empty workspace when hidden and returns to the focused workspace when shown. Other Linux desktops use their window manager's minimize and focus controls. The Linux tray icon requires a desktop panel with StatusNotifierItem support.
+
+The tray or menu bar icon offers **Show / Hide Agentaps** and **Quit Agentaps**. A badge marks completed background sessions even when desktop notifications are off. Open each completed conversation or use **Acknowledge Completions** to clear the badge.
+
+## Keyboard shortcuts
+
 Keyboard shortcuts use Cmd on macOS and Ctrl elsewhere: **N** starts a new session with the current agent, **Shift+N** picks a folder for a new session, **,** opens settings, **B** toggles the sidebar, **Shift+D** toggles the diff, and **K** searches sessions. **Ctrl+Tab** and **Ctrl+Shift+Tab** move between sessions. **1** to **9** jump to the first nine sessions in the sidebar. **=**, **-**, and **0** zoom in, out, and reset.
+
+## Open sessions from an agent
 
 Agents running locally in Agentaps can invoke `agentaps new-session` from their shell tools to open and select a fresh session with the same project and agent command. The calling session keeps its context and continues running. Agentaps includes its bundled `agentaps` skill in each local ACP prompt so the agent knows how to use the command, using embedded context when supported and text otherwise. This command requires the session environment provided to the agent by Agentaps; SSH agents and standalone terminal sessions are not supported.
 

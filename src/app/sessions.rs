@@ -839,7 +839,7 @@ impl Workspace {
                         });
                     if let Some((project_index, command, name)) = source {
                         self.start_agent_for_project(project_index, command, name, window, cx);
-                        window.activate_window();
+                        tray::show_window(window, cx);
                         let _ = reply.send(Ok(self.next_agent_id - 1));
                     } else {
                         let _ =
@@ -899,7 +899,10 @@ impl Workspace {
             }
         }
         changed |= self.poll_claude_login(cx);
-        self.mark_displayed_agent_viewed();
+        if window.is_window_active() {
+            self.mark_displayed_agent_viewed();
+        }
+        self.poll_completions(window, cx);
         for project in &mut self.projects {
             for agent in &mut project.agents {
                 if agent.config.archived {

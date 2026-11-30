@@ -1,8 +1,9 @@
 use crate::acp::Event;
 use std::{
+    ffi::OsString,
     io::{BufRead, BufReader, Read, Write},
     net::{SocketAddr, TcpListener, TcpStream},
-    process::Command,
+    process::{Command, ExitCode},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -17,6 +18,26 @@ const TOKEN_ENV: &str = "AGENTAPS_CONTROL_AUTH";
 const TIMEOUT: Duration = Duration::from_secs(10);
 const SESSION_SKILL: &str = include_str!("../skills/agentaps/SKILL.md");
 const SESSION_SKILL_URI: &str = "agentaps://skills/agentaps/SKILL.md";
+
+pub fn run_toggle(mut args: impl Iterator<Item = OsString>) -> ExitCode {
+    const HELP: &str =
+        "Usage: agentaps toggle\n\nShow or hide the running Agentaps desktop window.";
+    if let Some(arg) = args.next() {
+        if matches!(arg.to_str(), Some("-h" | "--help")) && args.next().is_none() {
+            println!("{HELP}");
+            return ExitCode::SUCCESS;
+        }
+        eprintln!("{HELP}");
+        return ExitCode::from(2);
+    }
+    match crate::desktop_control::request(crate::desktop_control::WindowCommand::Toggle) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Could not toggle Agentaps: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
 
 pub(crate) fn skill_context(embed: bool) -> serde_json::Value {
     if embed {
