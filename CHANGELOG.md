@@ -4,7 +4,13 @@ Notable changes to Agentaps are recorded here.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-30
+
 ### Added
+
+- Open an existing session in a right-hand split from its sidebar menu or with Alt+Enter in desktop session search.
+
+- Create a local agent session without changing desktop focus using `agentaps new-session --no-open`, and get its session ID with `--json`.
 
 - Show or hide Agentaps from its tray menu or with `agentaps toggle`, including on Niri. The tray marks completed background sessions until viewed or acknowledged, even with notifications disabled.
 
@@ -57,6 +63,8 @@ Notable changes to Agentaps are recorded here.
 - Run the Linux notification test without a host D-Bus session configuration, removing the need for a nixpkgs source substitution.
 
 ### Changed
+
+- Keep the current pane visible while typing or moving through desktop session search results. Press Enter to open a result.
 
 - Support ACP v2 Preview agents, including slash commands advertised when opening or resuming a session.
 
@@ -542,7 +550,11 @@ Notable changes to Agentaps are recorded here.
 - Added chat controls for queued messages, stopping turns, resetting agent context, and completing agent slash commands.
 - Added ACP form questions with answer, decline, and cancel actions.
 
-[Unreleased]: https://github.com/cachix/agentaps/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/cachix/agentaps/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/cachix/agentaps/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/cachix/agentaps/compare/v0.6.2...v0.7.0
+[0.6.2]: https://github.com/cachix/agentaps/compare/v0.6.1...v0.6.2
+[0.6.1]: https://github.com/cachix/agentaps/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/cachix/agentaps/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/domenkozar/agentaps/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/domenkozar/agentaps/compare/v0.5.0...v0.5.1

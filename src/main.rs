@@ -39,18 +39,7 @@ fn main() -> std::process::ExitCode {
         .nth(1)
         .is_some_and(|arg| arg == "new-session")
     {
-        if std::env::args_os().nth(2).is_some() {
-            eprintln!("Usage: agentaps new-session");
-            std::process::exit(2);
-        }
-        match cli::new_session() {
-            Ok(message) => println!("{message}"),
-            Err(error) => {
-                eprintln!("{error}");
-                std::process::exit(1);
-            }
-        }
-        return std::process::ExitCode::SUCCESS;
+        return cli::run_new_session(std::env::args_os().skip(2));
     }
     if std::env::args_os()
         .nth(1)
