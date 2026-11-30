@@ -47,7 +47,7 @@ packages from the same tag. Drafts and prereleases do not publish to crates.io.
    build and sign the Windows build, or decide to distribute unsigned builds.
    If signed files replace draft assets, replace their checksums too. Publish
    the draft when the files are ready, then update the fallback `version` in
-   `web/site/src/components/Landing.astro` to match the published assets.
+   `web/site/src/pages/index.astro` to match the published assets.
    Check the website download links both with and without the GitHub API available.
 
 ## Publish to crates.io

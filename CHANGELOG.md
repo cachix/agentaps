@@ -4,6 +4,10 @@ Notable changes to Agentaps are recorded here.
 
 ## [Unreleased]
 
+### Changed
+
+- Website fallback downloads and release labels point to Agentaps 0.8.0 installers.
+
 ## [0.8.0] - 2026-11-30
 
 ### Added
