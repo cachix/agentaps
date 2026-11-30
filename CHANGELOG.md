@@ -4,6 +4,8 @@ Notable changes to Agentaps are recorded here.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-11-30
+
 ### Added
 
 - Open an existing session in a right-hand split from its sidebar menu or with Alt+Enter in desktop session search.
@@ -548,7 +550,11 @@ Notable changes to Agentaps are recorded here.
 - Added chat controls for queued messages, stopping turns, resetting agent context, and completing agent slash commands.
 - Added ACP form questions with answer, decline, and cancel actions.
 
-[Unreleased]: https://github.com/cachix/agentaps/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/cachix/agentaps/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/cachix/agentaps/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/cachix/agentaps/compare/v0.6.2...v0.7.0
+[0.6.2]: https://github.com/cachix/agentaps/compare/v0.6.1...v0.6.2
+[0.6.1]: https://github.com/cachix/agentaps/compare/v0.6.0...v0.6.1
 [0.6.0]: https://github.com/cachix/agentaps/compare/v0.5.2...v0.6.0
 [0.5.2]: https://github.com/domenkozar/agentaps/compare/v0.5.1...v0.5.2
 [0.5.1]: https://github.com/domenkozar/agentaps/compare/v0.5.0...v0.5.1
