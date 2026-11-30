@@ -18,6 +18,8 @@ Notable changes to Agentaps are recorded here.
 
 ### Fixed
 
+- Clear stale Linux notifications when the notification daemon loses its D-Bus name before replying.
+
 - Keep the session completion indicator visible when ACP v2 agents repeat an idle update.
 
 - Hide projects with no visible sessions when Web Connect is paired with an older desktop and explain how to enable session titles and archives.
