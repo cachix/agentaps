@@ -10,6 +10,10 @@ Notable changes to Agentaps are recorded here.
 
 - Create a local agent session without changing desktop focus using `agentaps new-session --no-open`, and get its session ID with `--json`.
 
+- Show or hide Agentaps from its tray menu or with `agentaps toggle`, including on Niri. The tray marks completed background sessions until viewed or acknowledged, even with notifications disabled.
+
+- Leave inline comments on lines or ranges in the desktop diff and send them to the selected agent in one prompt with file paths and line numbers.
+
 - Hover over Markdown links in desktop conversations to see their full destinations.
 
 - Right-click links in desktop conversations to copy their addresses, with a confirmation when copied.
@@ -17,6 +21,14 @@ Notable changes to Agentaps are recorded here.
 - Copy your own messages with the same hover button and copied confirmation as agent replies.
 
 ### Fixed
+
+- Clear stale Linux notifications when the notification daemon loses its D-Bus name before replying.
+
+- Keep the session completion indicator visible when ACP v2 agents repeat an idle update.
+
+- Hide projects with no visible sessions when Web Connect is paired with an older desktop and explain how to enable session titles and archives.
+
+- Improve text contrast in bundled desktop themes, including sidebar labels, selected rows, and inline code in conversations.
 
 - Use npm's default cache behavior when launching Codex and Claude ACP adapters, including previously saved default commands.
 
@@ -51,6 +63,14 @@ Notable changes to Agentaps are recorded here.
 ### Changed
 
 - Keep the current pane visible while typing or moving through desktop session search results. Press Enter to open a result.
+
+- Support ACP v2 Preview agents, including slash commands advertised when opening or resuming a session.
+
+- Open Web Connect to the desktop's session list with search and Current, Active, and Archived filters. Selecting a session opens its conversation, with a way back to the same list.
+
+- Describe Agentaps on the landing page as a universal GUI for coding harnesses and highlight direct phone connections via Iroh.
+
+- Put a labeled Remote Control button with a phone icon beside the download button on the landing page.
 
 - Align sidebar session status dots at the end of each row with the project new-session button.
 

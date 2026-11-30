@@ -41,6 +41,7 @@ use std::{
 mod agent;
 mod attachments;
 mod clone;
+mod diff_review;
 mod panes;
 mod state;
 use state::*;
@@ -61,6 +62,7 @@ mod terminal;
 #[cfg(test)]
 mod tests;
 mod tool_activity;
+mod tray;
 
 use self::{agent::*, elicitation::*, tool_activity::*};
 use crate::session::*;
@@ -182,18 +184,14 @@ fn session_search_score(
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string());
-    [
-        score(query, &name).map(|rank| rank + 30),
-        score(query, agent).map(|rank| rank + 30),
-        title
-            .and_then(|title| score(query, title))
-            .map(|rank| rank + 30),
-        score(query, &path.to_string_lossy()),
-        score(query, branch),
-    ]
-    .into_iter()
-    .flatten()
-    .max()
+    agentaps_control_protocol::sidebar::session_search_score(
+        query,
+        &name,
+        &path.to_string_lossy(),
+        branch,
+        agent,
+        title,
+    )
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -517,6 +515,8 @@ struct Workspace {
     font: Option<String>,
     diff_layout: DiffPresentation,
     notifications: bool,
+    pending_completions: HashSet<u64>,
+    tray: Option<tray::StatusTray>,
     #[cfg(target_os = "linux")]
     notification_service: crate::system_notifications::Service,
     claude_executable: Option<String>,
@@ -776,7 +776,7 @@ impl Workspace {
             self.diff.request_id += 1;
             self.diff.loading = false;
             self.diff.counts = None;
-            self.diff.files.clear();
+            self.diff.set_source_files(Vec::new());
             self.diff.file_stats.clear();
             self.diff.error = None;
             self.diff
@@ -832,7 +832,7 @@ impl Workspace {
             return;
         }
         self.diff.visible = true;
-        self.diff.files.clear();
+        self.diff.set_source_files(Vec::new());
         self.diff.file_stats.clear();
         self.diff
             .viewer
@@ -1052,6 +1052,8 @@ impl Workspace {
             font: config.font.clone(),
             diff_layout: config.diff_layout,
             notifications: config.notifications,
+            pending_completions: HashSet::new(),
+            tray: None,
             #[cfg(target_os = "linux")]
             notification_service: crate::system_notifications::Service::default(),
             claude_executable: config.claude_executable.clone(),
@@ -1109,6 +1111,7 @@ impl Workspace {
             diff: DiffState {
                 pane_counts: Default::default(),
                 visible: false,
+                comments: HashMap::new(),
                 presentation: config.diff_layout,
                 viewer: cx.new(|cx| {
                     gpui_kit::component::diff::DiffState::new([], cx)
@@ -1842,11 +1845,11 @@ impl Workspace {
         if agent.config.archived == archived {
             return;
         }
-        agent.config.archived = archived;
         if archived {
             let agent_id = agent.config.id;
             agent.controller.archive();
             agent.elicitations.clear();
+            self.pending_completions.remove(&agent_id);
             self.deferred_connections.retain(|id| *id != agent_id);
             #[cfg(all(
                 feature = "rio-terminal",
@@ -1875,12 +1878,7 @@ impl Workspace {
                 self.set_view(self.view.session_archived(location, next), window, cx);
             }
         } else {
-            if self.projects[project_index].agents[agent_index]
-                .connection
-                .is_none()
-            {
-                self.connect(project_index, agent_index);
-            }
+            self.reopen_session(project_index, agent_index);
             self.set_view(
                 WorkspaceView::Conversation(SessionLocation {
                     project_index,
@@ -1895,6 +1893,14 @@ impl Workspace {
         }
         self.persist();
         cx.notify();
+    }
+
+    fn reopen_session(&mut self, project_index: usize, agent_index: usize) {
+        let agent = &mut self.projects[project_index].agents[agent_index];
+        agent.config.archived = false;
+        if agent.connection.is_none() {
+            self.connect(project_index, agent_index);
+        }
     }
 
     fn confirm_picker(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2655,10 +2661,10 @@ fn key_bindings() -> Vec<KeyBinding> {
     bindings
 }
 
-pub(crate) fn run() {
-    gpui_kit::application()
+pub(crate) fn run(requests: Option<async_channel::Receiver<crate::desktop_control::Request>>) {
+    tray::application()
         .with_assets(AppAssets)
-        .run(|cx: &mut App| {
+        .run(move |cx: &mut App| {
             cx.set_app_identity(APP_IDENTIFIER, "Agentaps");
             gpui_kit::init(cx);
             cx.bind_keys([KeyBinding::new(
@@ -2670,11 +2676,11 @@ pub(crate) fn run() {
                 Some("Input"),
             )]);
             cx.bind_keys(key_bindings());
+            cx.on_action(|_: &Quit, cx| cx.quit());
             #[cfg(target_os = "macos")]
             {
                 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
                 use gpui_kit::{Menu, MenuItem, OsAction};
-                cx.on_action(|_: &Quit, cx| cx.quit());
                 cx.on_action(|_: &Hide, cx| cx.hide());
                 cx.on_action(|_: &HideOthers, cx| cx.hide_other_apps());
                 cx.on_action(|_: &ShowAll, cx| cx.unhide_other_apps());
@@ -2734,6 +2740,11 @@ pub(crate) fn run() {
                 cx,
                 |window, cx| {
                     window.set_window_title("Agentaps");
+                    #[cfg(target_os = "macos")]
+                    window.on_window_should_close(cx, |_, cx| {
+                        cx.defer(|cx| cx.hide());
+                        false
+                    });
                     cx.new(|cx| Workspace::new(window, cx))
                 },
             )
@@ -2741,6 +2752,7 @@ pub(crate) fn run() {
             // App-level handlers so menu items and shortcuts reach the
             // workspace regardless of which element holds focus.
             let (window_handle, workspace) = window_handle;
+            tray::initialize(window_handle, &workspace, requests, cx);
             fn on_workspace_action<A: gpui_kit::Action>(
                 window_handle: gpui_kit::AnyWindowHandle,
                 workspace: Entity<Workspace>,

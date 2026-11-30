@@ -35,7 +35,7 @@ impl Workspace {
     }
 
     pub(super) fn notify_attention(
-        &self,
+        &mut self,
         agent_id: u64,
         before: Option<Attention>,
         window: &Window,
@@ -44,9 +44,10 @@ impl Workspace {
         let (Some(before), Some(after)) = (before, self.attention(agent_id)) else {
             return;
         };
+        let finished = after.finished && !before.finished;
         let body = if after.requests > before.requests {
             "Needs your input"
-        } else if after.finished && !before.finished {
+        } else if finished {
             "Finished"
         } else {
             return;
@@ -55,8 +56,12 @@ impl Workspace {
             return;
         };
         let on_screen = window.is_window_active()
+            && window.is_visible()
             && self.settings.is_none()
             && self.view.displayed_session() == Some(location);
+        if finished && !on_screen {
+            self.pending_completions.insert(agent_id);
+        }
         if !self.notifications || on_screen {
             return;
         }
@@ -79,6 +84,20 @@ impl Workspace {
             },
             cx,
         );
+    }
+
+    pub(super) fn poll_completions(&mut self, window: &Window, cx: &mut Context<Self>) {
+        if window.is_window_active()
+            && window.is_visible()
+            && self.settings.is_none()
+            && let Some(session) = self.view.displayed_session()
+        {
+            let agent_id = self.projects[session.project_index].agents[session.agent_index]
+                .config
+                .id;
+            self.pending_completions.remove(&agent_id);
+        }
+        self.update_tray(cx);
     }
 
     fn show_notification(&self, notification: SystemNotification, cx: &mut Context<Self>) {
@@ -137,7 +156,7 @@ impl Workspace {
         self.commit_text_settings(cx);
         self.settings = None;
         self.set_view(WorkspaceView::Conversation(location), window, cx);
-        window.activate_window();
+        tray::show_window(window, cx);
         cx.notify();
     }
 

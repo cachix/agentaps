@@ -20,6 +20,26 @@ const SESSION_SKILL: &str = include_str!("../skills/agentaps/SKILL.md");
 const SESSION_SKILL_URI: &str = "agentaps://skills/agentaps/SKILL.md";
 const NEW_SESSION_HELP: &str = "Usage: agentaps new-session [--no-open] [--json]\n\n  --no-open  Create the session without opening a desktop pane\n  --json     Print the Agentaps session ID as JSON\n  -h, --help Show this help";
 
+pub fn run_toggle(mut args: impl Iterator<Item = OsString>) -> ExitCode {
+    const HELP: &str =
+        "Usage: agentaps toggle\n\nShow or hide the running Agentaps desktop window.";
+    if let Some(arg) = args.next() {
+        if matches!(arg.to_str(), Some("-h" | "--help")) && args.next().is_none() {
+            println!("{HELP}");
+            return ExitCode::SUCCESS;
+        }
+        eprintln!("{HELP}");
+        return ExitCode::from(2);
+    }
+    match crate::desktop_control::request(crate::desktop_control::WindowCommand::Toggle) {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("Could not toggle Agentaps: {error}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 pub(crate) fn skill_context(embed: bool) -> serde_json::Value {
     if embed {
         serde_json::json!({"type":"resource","resource":{

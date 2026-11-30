@@ -210,8 +210,8 @@ async fn run(
                             .iter()
                             .find_map(|(id, tag)| (tag == &notification.tag).then_some(*id));
                         let hints: HashMap<&str, Value<'_>> = HashMap::new();
-                        let result: zbus::Result<u32> = proxy
-                            .call(
+                        let result = proxy
+                            .call_method(
                                 "Notify",
                                 &(
                                     "Agentaps",
@@ -224,15 +224,27 @@ async fn run(
                                     -1_i32,
                                 ),
                             )
-                            .await;
+                            .await
+                            .and_then(|reply| {
+                                let id: u32 = reply.body().deserialize()?;
+                                Ok((id, reply))
+                            });
                         match result {
-                            Ok(id) => {
+                            Ok((id, reply)) => {
                                 // Owner changes can arrive while Notify is awaiting its reply.
-                                // Retire old IDs before recording the new server's notification.
-                                while owners.next().now_or_never().flatten().is_some() {
+                                let mut latest_owner = None;
+                                while let Some(Some(owner)) = owners.next().now_or_never() {
+                                    latest_owner = Some(owner);
                                     for (_, tag) in active.drain() {
                                         let _ = events.send(Event::Closed(tag));
                                     }
+                                }
+                                // A late reply from the previous owner carries a stale ID.
+                                if latest_owner
+                                    .is_some_and(|owner| owner.as_ref() != reply.header().sender())
+                                {
+                                    let _ = events.send(Event::Closed(notification.tag));
+                                    continue;
                                 }
                                 if let Some(previous) = previous {
                                     active.remove(&previous);

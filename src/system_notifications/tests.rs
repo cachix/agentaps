@@ -26,12 +26,13 @@ struct FakeNotifications {
     shown: mpsc::Sender<Shown>,
     closed: mpsc::Sender<u32>,
     live: Arc<Mutex<HashSet<u32>>>,
+    release_name_on_notify: bool,
 }
 
 #[zbus::interface(name = "org.freedesktop.Notifications", crate = "ashpd::zbus")]
 impl FakeNotifications {
     #[allow(clippy::too_many_arguments)]
-    fn notify(
+    async fn notify(
         &mut self,
         app_name: &str,
         replaces_id: u32,
@@ -42,6 +43,7 @@ impl FakeNotifications {
         _hints: HashMap<String, zbus::zvariant::OwnedValue>,
         _expire_timeout: i32,
         #[zbus(header)] header: zbus::message::Header<'_>,
+        #[zbus(connection)] connection: &zbus::Connection,
     ) -> u32 {
         assert_eq!(app_name, "Agentaps");
         assert_eq!(actions, ["default", "Open session"]);
@@ -52,6 +54,9 @@ impl FakeNotifications {
             self.next_id
         };
         self.live.lock().unwrap().insert(id);
+        if std::mem::take(&mut self.release_name_on_notify) {
+            connection.release_name(DESTINATION).await.unwrap();
+        }
         self.shown
             .send(Shown {
                 id,
@@ -79,6 +84,7 @@ fn show(service: &Service, shown: &mpsc::Receiver<Shown>, tag: &str) -> Shown {
     shown.recv_timeout(Duration::from_secs(5)).unwrap()
 }
 
+#[track_caller]
 fn event(service: &Service) -> Event {
     service
         .worker
@@ -136,6 +142,7 @@ fn reuses_connection_replaces_notifications_and_releases_resources() {
                     shown: shown_tx,
                     closed: closed_tx,
                     live: live.clone(),
+                    release_name_on_notify: false,
                 },
             )
             .unwrap()
@@ -222,15 +229,25 @@ fn reuses_connection_replaces_notifications_and_releases_resources() {
         .collect();
     assert_eq!(dismissed, HashSet::from([one.id, two.id]));
 
+    // Make the daemon lose its name before it replies to Notify.
+    smol::block_on(async {
+        server
+            .object_server()
+            .interface::<_, FakeNotifications>(PATH)
+            .await
+            .unwrap()
+            .get_mut()
+            .await
+            .release_name_on_notify = true;
+    });
     let before_restart = show(&service, &shown, "one");
-    smol::block_on(server.release_name(DESTINATION)).unwrap();
     assert!(matches!(event(&service), Event::Closed(tag) if tag == "one"));
     smol::block_on(server.request_name(DESTINATION)).unwrap();
     // The worker keeps its connection across notification daemon restarts.
-    let after_restart = show(&service, &shown, "two");
+    let after_restart = show(&service, &shown, "one");
     assert_eq!(after_restart.replaces, 0);
     assert_eq!(after_restart.sender, before_restart.sender);
-    assert_eq!(show(&service, &shown, "two").replaces, after_restart.id);
+    assert_eq!(show(&service, &shown, "one").replaces, after_restart.id);
 
     // Dropping the service must wake its shared worker even with live notifications.
     drop(service);
