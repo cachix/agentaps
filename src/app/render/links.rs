@@ -213,17 +213,19 @@ mod tests {
             "abcdef".repeat(30)
         );
         let message = format!("[Skill]({SKILL}) and [Reference][docs]\n\n[docs]: {reference}");
-        let (window, _) = cx.update(|cx| {
-            gpui_kit::init(cx);
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
-                cx.new(|_| Conversation(message))
-            })
-            .unwrap()
-        });
-        let cx = &mut VisualTestContext::from_window(window, cx);
-        cx.simulate_resize(size(px(480.), px(260.)));
-        cx.run_until_parked();
+        cx.update(gpui_kit::init);
         for (label, expected) in [("Skill", SKILL), ("Reference", reference.as_str())] {
+            // A copy confirmation in one case can intercept clicks in the next.
+            let (window, _) = cx.update(|cx| {
+                gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                    cx.new(|_| Conversation(message.clone()))
+                })
+                .unwrap()
+            });
+            let cx = &mut VisualTestContext::from_window(window, cx);
+            cx.simulate_resize(size(px(480.), px(260.)));
+            cx.run_until_parked();
+
             let position = cx.update(|window, cx| {
                 window.draw(cx).clear(cx);
                 gpui_kit::base::test_support::snapshots(window)
@@ -265,6 +267,7 @@ mod tests {
                         .any(|element| { element.label() == Some(expected) && element.visible() })
                 );
             });
+            cx.update(|window, _| window.remove_window());
         }
     }
 }
