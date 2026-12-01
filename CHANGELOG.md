@@ -4,6 +4,10 @@ Notable changes to Agentaps are recorded here.
 
 ## [Unreleased]
 
+### Fixed
+
+- Prevent the conversation link test from failing intermittently when a copy confirmation overlaps the next link.
+
 ### Changed
 
 - Website fallback downloads and release labels point to Agentaps 0.8.0 installers.
