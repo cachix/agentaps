@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::pull_requests::{PullRequest, State};
 #[cfg(test)]
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::menu::ContextMenuExt;
@@ -73,6 +74,57 @@ fn sync_counts_badge(
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
 }
 
+fn pull_request_link(
+    id: gpui_kit::ElementId,
+    request: &PullRequest,
+    stale: bool,
+    palette: theme::Palette,
+) -> impl IntoElement {
+    let (state, color) = match request.state {
+        State::Open if request.is_draft => ("Draft", MUTED),
+        State::Open => ("Open", STATUS_DONE),
+        State::Closed => ("Closed", STATUS_ERROR),
+        State::Merged => ("Merged", STATUS_QUESTION),
+    };
+    let number = format!("#{}", request.number);
+    let freshness = if stale { " · Last known status" } else { "" };
+    let tooltip = format!("{state} PR {number} · {}{freshness}", request.title);
+    let url = request.url.clone();
+    let accessible_url = url.clone();
+    div()
+        .id(id)
+        .role(gpui_kit::accesskit::Role::Link)
+        .aria_label(tooltip.clone())
+        .focusable()
+        .tab_stop(true)
+        .focus_visible(move |style| style.bg(palette.color(SELECTED)).underline())
+        .flex_shrink_0()
+        .rounded_sm()
+        .px_1()
+        .text_size(rems(0.6875))
+        .text_color(palette.color(color))
+        .cursor_pointer()
+        .hover(move |style| style.bg(palette.color(HOVER)).underline())
+        .child(number)
+        .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
+        .on_a11y_action(gpui_kit::AccessibleAction::Click, move |_, _, cx| {
+            cx.open_url(&accessible_url);
+        })
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            cx.open_url(&url);
+        })
+}
+
+fn refresh_pull_request_item(view: Entity<Workspace>, project_index: usize) -> PopupMenuItem {
+    PopupMenuItem::new("Refresh Pull Request").on_click(move |_, window, cx| {
+        view.update(cx, |this, cx| {
+            this.refresh_project_pull_request(project_index, window, cx);
+        });
+    })
+}
+
 fn sync_action(counts: Option<(usize, usize)>) -> Option<crate::git_sync::SyncAction> {
     match counts {
         Some((ahead, 0)) if ahead > 0 => Some(crate::git_sync::SyncAction::Push),
@@ -102,20 +154,15 @@ impl Workspace {
         action: Option<crate::git_sync::SyncAction>,
         busy: bool,
         id: gpui_kit::ElementId,
-        group: String,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> gpui_kit::Stateful<Div> {
         let palette = theme::palette(cx);
         div()
             .id(id)
-            .absolute()
-            .right(rems(1.875))
-            .top(rems(0.125))
             .h(rems(1.375))
             .flex()
             .items_center()
-            .invisible()
-            .group_hover(group, |style| style.visible())
+            .flex_shrink_0()
             .rounded_sm()
             .bg(palette.color(HOVER))
             .px_1()
@@ -204,6 +251,7 @@ impl Workspace {
                 .unwrap_or(usize::MAX);
             let row_group = format!("agent-row-{agent_id}");
             let show_agent_status = agent.has_sidebar_status();
+            let pull_request = self.pull_requests.for_project(project);
             let sync_counts = project
                 .sync_counts
                 .filter(|(ahead, behind)| *ahead > 0 || *behind > 0);
@@ -312,7 +360,9 @@ impl Workspace {
                     let title = div()
                         .when(nested_sidebar, |title| title.flex_1())
                         .when(!nested_sidebar, |title| {
-                            title.flex_shrink_0().max_w(relative(0.55))
+                            title
+                                .max_w(relative(0.55))
+                                .when(pull_request.is_none(), |title| title.flex_shrink_0())
                         })
                         .min_w(px(0.))
                         .overflow_hidden()
@@ -342,16 +392,30 @@ impl Workspace {
                                 Tooltip::new(tooltip.clone()).build(window, cx)
                             }),
                     )
+                    .when_some(pull_request, |row, (request, stale)| {
+                        row.child(pull_request_link(
+                            ("session-pr", agent_id).into(),
+                            request,
+                            stale,
+                            palette,
+                        ))
+                    })
                 })
                 .when(show_sync_button, |row| {
-                    row.child(Self::render_sync_button(
-                        project_index,
-                        sync_action(sync_counts),
-                        sync_busy,
-                        ("session-sync-action", agent_id).into(),
-                        row_group.clone(),
-                        cx,
-                    ))
+                    row.child(
+                        Self::render_sync_button(
+                            project_index,
+                            sync_action(sync_counts),
+                            sync_busy,
+                            ("session-sync-action", agent_id).into(),
+                            cx,
+                        )
+                        .absolute()
+                        .right(rems(1.875))
+                        .top(rems(0.125))
+                        .invisible()
+                        .group_hover(row_group.clone(), |style| style.visible()),
+                    )
                 })
                 .when(!agent.elicitations.is_empty(), |row| {
                     row.child(
@@ -425,20 +489,24 @@ impl Workspace {
                         ),
                 );
             let view = cx.entity().clone();
+            let local = project.ssh_host.is_none();
             let row = row.context_menu(move |menu, _, cx| {
                 let target = view.read(cx).pane_layout.focused;
-                let view = view.clone();
-                menu.item(
+                let session_view = view.clone();
+                let menu = menu.item(
                     PopupMenuItem::new("Open to the Side")
                         .icon(IconName::PanelRight)
                         .on_click(move |_, window, cx| {
-                            view.update(cx, |this, cx| {
+                            session_view.update(cx, |this, cx| {
                                 if let Some(location) = this.agent_location(agent_id) {
                                     this.open_session_to_side(location, target, window, cx);
                                 }
                             });
                         }),
-                )
+                );
+                menu.when(local, |menu| {
+                    menu.item(refresh_pull_request_item(view.clone(), project_index))
+                })
             });
             if nested_sidebar {
                 session_rows
@@ -488,7 +556,8 @@ impl Workspace {
             let sync_counts = project
                 .sync_counts
                 .filter(|(ahead, behind)| *ahead > 0 || *behind > 0);
-            let action = sync_action(sync_counts);
+            let show_sync_button =
+                sync_counts.is_some() && !project.agents.iter().any(|agent| agent.active_work);
             let sync_busy = self
                 .sync
                 .in_progress
@@ -622,17 +691,53 @@ impl Workspace {
                                 }),
                         ),
                 )
+                .when_some(
+                    self.pull_requests.for_project(project),
+                    |header, (request, stale)| {
+                        header.child(pull_request_link(
+                            ("project-pr", project_index).into(),
+                            request,
+                            stale,
+                            palette,
+                        ))
+                    },
+                )
                 .when_some(sync_counts, |header, (ahead, behind)| {
                     header.child(
                         div()
+                            .flex()
                             .flex_shrink_0()
-                            .group_hover(row_group.clone(), |style| style.invisible())
-                            .child(sync_counts_badge(
-                                ("sync-project", project_index).into(),
-                                ahead,
-                                behind,
-                                palette,
-                            )),
+                            .items_center()
+                            .child(
+                                div()
+                                    .id(("project-sync-counts", project_index))
+                                    .overflow_hidden()
+                                    .group_hover(row_group.clone(), |style| style.w_0().invisible())
+                                    .child(sync_counts_badge(
+                                        ("sync-project", project_index).into(),
+                                        ahead,
+                                        behind,
+                                        palette,
+                                    )),
+                            )
+                            .when(show_sync_button, |slot| {
+                                slot.child(
+                                    Self::render_sync_button(
+                                        project_index,
+                                        sync_action(sync_counts),
+                                        sync_busy,
+                                        ("sync-project-action", project_index).into(),
+                                        cx,
+                                    )
+                                    .w_0()
+                                    .px_0()
+                                    .overflow_hidden()
+                                    .invisible()
+                                    .group_hover(row_group.clone(), |style| {
+                                        style.w_auto().px_1().visible()
+                                    }),
+                                )
+                            }),
                     )
                 })
                 .child(
@@ -647,20 +752,17 @@ impl Workspace {
                             cx.stop_propagation();
                             this.open_picker(PickerStep::Agents { project_index }, window, cx);
                         })),
-                )
-                .when(
-                    sync_counts.is_some() && !project.agents.iter().any(|agent| agent.active_work),
-                    |row| {
-                        row.child(Self::render_sync_button(
-                            project_index,
-                            action,
-                            sync_busy,
-                            ("sync-project-action", project_index).into(),
-                            row_group.clone(),
-                            cx,
-                        ))
-                    },
                 );
+            let header = if project.ssh_host.is_none() {
+                let view = cx.entity().clone();
+                header
+                    .context_menu(move |menu, _, _| {
+                        menu.item(refresh_pull_request_item(view.clone(), project_index))
+                    })
+                    .into_any_element()
+            } else {
+                header.into_any_element()
+            };
             project_list = project_list.child(
                 div()
                     .id(("project-group", project_index))
