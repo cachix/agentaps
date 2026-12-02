@@ -404,7 +404,7 @@ impl Workspace {
                     div()
                         .flex()
                         .items_center()
-                        .gap_2()
+                        .gap_1()
                         .px_4()
                         .py_1()
                         .child(
@@ -422,6 +422,7 @@ impl Workspace {
                             Button::new(("terminal-restart", agent_id))
                                 .ghost()
                                 .compact()
+                                .icon(gpui_kit::assets::IconName::RotateCcw)
                                 .label("Restart")
                                 .on_click(self.pane_listener(cx, move |this, _, window, cx| {
                                     this.start_terminal(agent_id, window, cx);
@@ -431,6 +432,7 @@ impl Workspace {
                             Button::new(("terminal-stop", agent_id))
                                 .ghost()
                                 .compact()
+                                .icon(gpui_kit::assets::IconName::CircleStop)
                                 .label("Stop")
                                 .tooltip("Stop this terminal and its shell")
                                 .on_click(self.pane_listener(cx, move |this, _, window, cx| {

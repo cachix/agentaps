@@ -1,4 +1,5 @@
 use super::*;
+use gpui_kit::assets::IconName;
 
 impl Workspace {
     pub(in crate::app) fn render_picker(&self, mut chat: Div, cx: &mut Context<Self>) -> Div {
@@ -374,7 +375,7 @@ picker_action("choose-folder", "Choose Folder…", IconName::Folder)
                         })
                         .when(matches!(step, PickerStep::Folders), |element| {
                             element.child(
-picker_action("clone-repository", "Clone repository…", IconName::Folder)
+picker_action("clone-repository", "Clone repository…", IconName::GitFork)
                                     .on_click(self.pane_listener(cx, |this, _, window, cx| this.open_clone(window, cx))),
                             )
                         })
