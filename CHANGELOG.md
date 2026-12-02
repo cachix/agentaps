@@ -10,6 +10,7 @@ Notable changes to Agentaps are recorded here.
 
 ### Changed
 
+- Settings fill the available width. On small windows, choose a section at the top. Back returns focus to the previous control.
 - Website fallback downloads and release labels point to Agentaps 0.8.0 installers.
 
 ## [0.8.0] - 2026-11-30

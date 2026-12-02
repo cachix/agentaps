@@ -546,7 +546,7 @@ impl Render for Workspace {
         ))]
         let root = root.on_drag_move(cx.listener(Self::resize_terminal));
         if let Some(page) = &self.settings {
-            return root.child(self.render_settings(page, cx));
+            return root.child(self.render_settings(page, window, cx));
         }
         let mobile_pairing = (self.mobile_access.pairing_visible
             && self.mobile_access.endpoint_id.is_some())
