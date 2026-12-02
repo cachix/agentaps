@@ -106,7 +106,8 @@ pub(crate) enum Launcher {
     #[default]
     Agent,
     Terminal,
-    Chat,
+    #[cfg(any(feature = "rio-terminal", test))]
+    Picker,
 }
 
 #[derive(Default)]

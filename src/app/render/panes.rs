@@ -249,6 +249,8 @@ impl Workspace {
                             .flex_col()
                             .relative();
                         let chat = if matches!(this.view, WorkspaceView::NewSession { .. }) {
+                            #[cfg(all(target_os = "linux", feature = "rio-terminal"))]
+                            this.prepare_picker_launcher(window, cx);
                             this.render_picker(chat, cx)
                         } else if let Some(session) = this.view.displayed_session() {
                             this.sync_chat_rows(session.project_index, session.agent_index);

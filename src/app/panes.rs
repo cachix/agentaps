@@ -240,6 +240,8 @@ impl Workspace {
                     self.conversation.tool_activity_expanded,
                 ),
                 picker: PickerState {
+                    #[cfg(all(target_os = "linux", feature = "rio-terminal"))]
+                    launcher: None,
                     clone,
                     folder_search: FolderSearch::new(folders),
                     folder_dialog_open: false,
@@ -379,7 +381,7 @@ impl Workspace {
         }
     }
 
-    fn terminal_project(&self, pane_id: u64) -> Option<usize> {
+    pub(super) fn terminal_project(&self, pane_id: u64) -> Option<usize> {
         match self.pane_view(pane_id)? {
             WorkspaceView::NewSession {
                 step: PickerStep::Agents { project_index },
@@ -564,6 +566,8 @@ impl Workspace {
         for (id, _) in self.pane_layout.root.panes() {
             self.with_pane(id, cx, |this, cx| {
                 this.poll_clone(window, cx);
+                #[cfg(all(target_os = "linux", feature = "rio-terminal"))]
+                this.poll_picker_app(window, cx);
                 if this.picker.folder_search.tick() {
                     cx.notify();
                 }

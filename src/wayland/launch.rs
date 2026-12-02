@@ -25,9 +25,10 @@ impl Mapping {
         id: u64,
         updates: &tokio::sync::watch::Sender<super::Presentation>,
     ) {
-        if let Some(mut reply) = self.reply.lock().unwrap().take() {
+        if let Some(mut reply) = self.reply.lock().unwrap().take()
+            && writeln!(reply, "{id}").is_ok()
+        {
             updates.send_modify(|view| view.launched = Some((id, self.source)));
-            let _ = writeln!(reply, "{id}");
         }
     }
 }
@@ -164,6 +165,19 @@ mod tests {
     use crate::wayland::{Launcher, Presentation};
 
     #[test]
+    fn a_window_mapped_after_the_launcher_disconnects_keeps_the_current_selection() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let mapping = Mapping {
+            reply: Mutex::new(Some(server)),
+            source: Launcher::Picker,
+        };
+        let (updates, state) = tokio::sync::watch::channel(Presentation::default());
+        drop(client);
+        mapping.mapped(15, &updates);
+        assert!(state.borrow().launched.is_none());
+    }
+
+    #[test]
     fn mapping_acknowledges_only_its_launcher_and_only_once() {
         let (first, mut first_reply) = UnixStream::pair().unwrap();
         let (second, mut second_reply) = UnixStream::pair().unwrap();
@@ -187,6 +201,7 @@ mod tests {
         second.mapped(14, &view);
         assert_eq!(rx.borrow().launched, Some((13, Launcher::Terminal)));
         let mut text = String::new();
+        first_reply.set_nonblocking(false).unwrap();
         first_reply.read_to_string(&mut text).unwrap();
         assert_eq!(text, "13\n");
         text.clear();

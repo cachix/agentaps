@@ -3196,6 +3196,8 @@ fn verify_terminal_pane_menu(
             this.diff.visible = false;
             let project_index = this.ensure_project(path.to_owned(), None);
             this.open_picker(PickerStep::Agents { project_index }, window, cx);
+            #[cfg(target_os = "linux")]
+            super::wayland::Launcher::verify_invalid_command(this, window, cx);
             this.pane_id
         })
     });

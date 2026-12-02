@@ -104,12 +104,7 @@ impl Workspace {
                     let here = active == Some(*id) && window.is_window_active() && !obscured;
                     let shell_launch =
                         source == LaunchSource::Terminal && focused_shell == Some(*id) && here;
-                    let from_field = source == LaunchSource::Chat
-                        && here
-                        && self.app_launcher.as_ref().is_some_and(|f| {
-                            f.session == *id && f.input.read(cx).focus_handle(cx).is_focused(window)
-                        });
-                    if shell_launch || from_field {
+                    if shell_launch {
                         display.showing = true;
                         display.return_to_shell = shell_launch;
                         panel.update(cx, |p, cx| {
@@ -150,14 +145,6 @@ impl Workspace {
     }
 }
 
-pub(super) struct Launcher {
-    session: u64,
-    input: Entity<InputState>,
-    busy: bool,
-    error: Option<String>,
-    _submit: Subscription,
-}
-
 impl Workspace {
     pub(super) fn prepare_app_archive(
         &mut self,
@@ -166,6 +153,14 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        #[cfg(feature = "rio-terminal")]
+        if agent.is_none() && self.picker_launch_pending_in(project_index) {
+            self.notice = Some(Notice::Info(
+                "An app is opening. Try archiving again when it finishes.".into(),
+            ));
+            cx.notify();
+            return true;
+        }
         for (index, entry) in self.projects[project_index].agents.iter().enumerate() {
             if agent.is_some_and(|i| i != index) || entry.config.archived {
                 continue;
@@ -206,165 +201,6 @@ impl Workspace {
         false
     }
 
-    pub(super) fn app_available(&self, location: SessionLocation) -> bool {
-        let project = &self.projects[location.project_index];
-        project.ssh_host.is_none()
-            && !project.agents[location.agent_index].config.archived
-            && std::env::var_os("WAYLAND_DISPLAY").is_some()
-    }
-
-    pub(super) fn open_launcher(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        let input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("App command and arguments"));
-        let submit = cx.subscribe_in(&input, window, |this, _, event, window, cx| match event {
-            InputEvent::PressEnter { .. } => this.launch_from_chat(false, window, cx),
-            InputEvent::Change => {
-                if let Some(form) = &mut this.app_launcher {
-                    form.error = None;
-                }
-                cx.notify();
-            }
-            _ => {}
-        });
-        self.app_launcher = Some(Launcher {
-            session: id,
-            input: input.clone(),
-            busy: false,
-            error: None,
-            _submit: submit,
-        });
-        input.update(cx, |input, cx| input.focus(window, cx));
-        cx.notify();
-    }
-
-    fn launch_from_chat(&mut self, desktop: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(form) = &mut self.app_launcher else {
-            return;
-        };
-        if form.busy {
-            return;
-        }
-        let Ok(args) = shell_words::split(form.input.read(cx).value().as_ref()) else {
-            form.error = Some("Check the quotes in the command.".into());
-            cx.notify();
-            return;
-        };
-        let Some((program, arguments)) = args.split_first() else {
-            return;
-        };
-        let id = form.session;
-        let input = form.input.clone();
-        let Some(loc) = self.session_location(id) else {
-            return;
-        };
-        if !self.app_available(loc) {
-            return;
-        }
-        let mut command = if desktop {
-            let mut cmd = smol::process::Command::new(program);
-            cmd.args(arguments);
-            cmd
-        } else {
-            let Ok(exe) = std::env::current_exe() else {
-                return;
-            };
-            let mut cmd = smol::process::Command::new(exe);
-            cmd.arg("app").args(&args).envs(Self::display_environment(
-                &mut self.displays,
-                id,
-                LaunchSource::Chat,
-            ));
-            cmd
-        };
-        command.current_dir(&self.projects[loc.project_index].path);
-        let form = self.app_launcher.as_mut().unwrap();
-        form.busy = true;
-        form.error = None;
-        cx.notify();
-        cx.spawn_in(window, async move |this, cx| {
-            let result = if desktop {
-                command.spawn().map(|_| None).map_err(|e| e.to_string())
-            } else {
-                match command.output().await {
-                    Ok(out) if out.status.success() => String::from_utf8_lossy(&out.stdout)
-                        .trim()
-                        .strip_prefix("Opened window ")
-                        .and_then(|s| s.parse::<u64>().ok())
-                        .map(Some)
-                        .ok_or_else(|| "Missing window identifier".to_owned()),
-                    Ok(out) => Err(String::from_utf8_lossy(&out.stderr).trim().to_owned()),
-                    Err(e) => Err(e.to_string()),
-                }
-            };
-            let _ = this.update_in(cx, |this, window, cx| {
-                let Some(form) = this.app_launcher.as_mut().filter(|f| f.input == input) else {
-                    return;
-                };
-                form.busy = false;
-                match result {
-                    Err(err) => form.error = Some(err),
-                    Ok(wid) => {
-                        let focused = form.input.read(cx).focus_handle(cx).is_focused(window);
-                        this.app_launcher = None;
-                        if focused
-                            && let Some(wid) = wid
-                            && let Some(display) = this.displays.get_mut(&id)
-                            && let Some(panel) = &display.panel
-                        {
-                            display.showing = true;
-                            display.return_to_shell = false;
-                            panel.update(cx, |p, cx| {
-                                p.select(wid);
-                                p.focus(window, cx);
-                            });
-                        } else if focused {
-                            this.focus_session_input(window, cx);
-                        }
-                    }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    pub(super) fn launcher_row(&self, id: u64, cx: &Context<Self>) -> Option<gpui_kit::Div> {
-        let form = self.app_launcher.as_ref().filter(|f| f.session == id)?;
-        let row = div()
-            .flex()
-            .items_center()
-            .gap_2()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(Input::new(&form.input).disabled(form.busy)),
-            )
-            .child(
-                Button::new(("launch-app", id))
-                    .label(if form.busy { "Opening…" } else { "Open" })
-                    .compact()
-                    .disabled(form.busy || form.input.read(cx).value().trim().is_empty())
-                    .on_click(self.pane_listener(cx, |this, _, window, cx| {
-                        this.launch_from_chat(false, window, cx)
-                    })),
-            );
-        Some(div().px_4().py_1().flex().flex_col().child(row).when_some(
-            form.error.clone(),
-            |d, error| {
-                d.child(div().text_sm().child(error)).child(
-                    Button::new(("launch-desktop", id))
-                        .ghost()
-                        .compact()
-                        .label("Open on desktop")
-                        .on_click(self.pane_listener(cx, |this, _, window, cx| {
-                            this.launch_from_chat(true, window, cx)
-                        })),
-                )
-            },
-        ))
-    }
-
     fn focus_app_launcher(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         #[cfg(feature = "rio-terminal")]
         if self.displays.get(&id).is_some_and(|d| d.return_to_shell)
@@ -378,10 +214,7 @@ impl Workspace {
     }
 
     pub(super) fn toggle_apps(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
-        if self.app_launcher.as_ref().is_some_and(|f| f.session == id) {
-            self.app_launcher = None;
-            self.focus_session_input(window, cx);
-        } else if let Some(display) = self.displays.get_mut(&id).filter(|d| d.attached) {
+        if let Some(display) = self.displays.get_mut(&id).filter(|d| d.attached) {
             display.showing = !display.showing;
             if display.showing {
                 if let Some(panel) = &display.panel {
@@ -390,8 +223,6 @@ impl Workspace {
             } else {
                 self.focus_app_launcher(id, window, cx);
             }
-        } else {
-            self.open_launcher(id, window, cx);
         }
         cx.notify();
     }
@@ -438,9 +269,16 @@ impl Workspace {
             let p = panel.clone();
             menu = menu.item(
                 PopupMenuItem::new("Close window")
+                    .icon(IconName::Close)
                     .on_click(move |_, _, cx| p.read(cx).close_active()),
             );
         }
         menu
     }
 }
+
+#[cfg(feature = "rio-terminal")]
+pub(super) use picker::Launcher;
+
+#[cfg(feature = "rio-terminal")]
+mod picker;

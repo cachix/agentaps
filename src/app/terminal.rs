@@ -129,7 +129,7 @@ impl Workspace {
             window,
             cx,
         );
-        self.start_terminal(id, window, cx);
+        self.start_terminal(id, true, window, cx);
         self.persist();
     }
 
@@ -241,7 +241,7 @@ impl Workspace {
             .get(&agent_id)
             .is_some_and(|terminal| !terminal.entity.read(cx).is_alive())
         {
-            self.start_terminal(agent_id, window, cx);
+            self.start_terminal(agent_id, true, window, cx);
             return;
         }
         if let Some(terminal) = self.terminals.get_mut(&agent_id) {
@@ -259,10 +259,16 @@ impl Workspace {
             cx.notify();
             return;
         }
-        self.start_terminal(agent_id, window, cx);
+        self.start_terminal(agent_id, true, window, cx);
     }
 
-    fn start_terminal(&mut self, agent_id: u64, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn start_terminal(
+        &mut self,
+        agent_id: u64,
+        focus: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(session) = self.session_location(agent_id) else {
             return;
         };
@@ -306,7 +312,9 @@ impl Workspace {
         let environment = Vec::new();
         match Terminal::spawn_with_env(options, environment, cx) {
             Ok(entity) => {
-                entity.update(cx, |terminal, cx| terminal.focus(window, cx));
+                if focus {
+                    entity.update(cx, |terminal, cx| terminal.focus(window, cx));
+                }
                 self.terminals.insert(
                     agent_id,
                     SessionTerminal {
@@ -479,7 +487,7 @@ impl Workspace {
                                     .on_click(self.pane_listener(
                                         cx,
                                         move |this, _, window, cx| {
-                                            this.start_terminal(agent_id, window, cx);
+                                            this.start_terminal(agent_id, true, window, cx);
                                         },
                                     )),
                             )

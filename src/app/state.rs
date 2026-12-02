@@ -102,6 +102,8 @@ pub(super) struct SyncState {
 }
 
 pub(super) struct PickerState {
+    #[cfg(all(target_os = "linux", feature = "rio-terminal"))]
+    pub(super) launcher: Option<super::wayland::Launcher>,
     pub(super) clone: super::clone::ClonePicker,
     pub(super) folder_search: FolderSearch,
     pub(super) folder_dialog_open: bool,

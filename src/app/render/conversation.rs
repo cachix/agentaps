@@ -317,16 +317,7 @@ impl Workspace {
                     .get(&agent_id)
                     .is_some_and(|d| d.attached)
                 {
-                    let view = menu_view.clone();
-                    Self::app_window_menu(&menu_view, menu, pane_id, agent_id, cx).item(
-                        PopupMenuItem::new("Open another app…").on_click(move |_, window, cx| {
-                            view.update(cx, |this, cx| {
-                                if this.activate_session_pane(pane_id, agent_id, cx) {
-                                    this.open_launcher(agent_id, window, cx);
-                                }
-                            });
-                        }),
-                    )
+                    Self::app_window_menu(&menu_view, menu, pane_id, agent_id, cx)
                 } else {
                     menu
                 };
@@ -427,29 +418,25 @@ impl Workspace {
                     }),
             );
         #[cfg(target_os = "linux")]
-        let project_controls = project_controls.when(
-            self.app_available(SessionLocation {
-                project_index,
-                agent_index,
-            }),
-            |d| {
+        let project_controls = project_controls.when_some(
+            self.displays
+                .get(&agent.config.id)
+                .filter(|display| display.attached),
+            |controls, display| {
                 let id = agent.config.id;
-                let display = self.displays.get(&id);
                 let label = if compact_app {
-                    "Back to chat".to_owned()
-                } else if let Some(panel) = display
-                    .filter(|d| d.attached && !d.showing)
-                    .and_then(|d| d.panel.as_ref())
-                {
-                    format!("Apps ({})", panel.read(cx).windows().len())
+                    "Back to chat"
+                } else if display.showing {
+                    "Hide app"
                 } else {
-                    "Apps".to_owned()
+                    "Show app"
                 };
-                d.child(
+                controls.child(
                     Button::new(("session-apps", id))
                         .compact()
+                        .icon(gpui_kit::assets::IconName::AppWindow)
                         .label(label)
-                        .selected(self.displays.get(&id).is_some_and(|d| d.showing))
+                        .selected(display.showing)
                         .on_click(self.pane_listener(cx, move |this, _, window, cx| {
                             this.toggle_apps(id, window, cx)
                         })),
@@ -476,7 +463,6 @@ impl Workspace {
         );
         #[cfg(target_os = "linux")]
         {
-            chat = chat.children(self.launcher_row(agent.config.id, cx));
             if compact_app
                 && let Some(panel) = self.session_window_panel(
                     SessionLocation {

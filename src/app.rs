@@ -537,8 +537,6 @@ struct Workspace {
     terminals: HashMap<u64, terminal::SessionTerminal>,
     #[cfg(target_os = "linux")]
     displays: HashMap<u64, crate::wayland::SessionDisplay>,
-    #[cfg(target_os = "linux")]
-    app_launcher: Option<wayland::Launcher>,
     draft_images: HashMap<u64, Vec<ChatImage>>,
     draft_files: HashMap<u64, Vec<ChatFile>>,
     voice_recording: Option<crate::audio::Recording>,
@@ -723,6 +721,10 @@ impl Workspace {
     }
 
     fn set_pane_view(&mut self, view: WorkspaceView, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(all(target_os = "linux", feature = "rio-terminal"))]
+        if self.view != view {
+            self.picker.launcher = None;
+        }
         if !matches!(
             view,
             WorkspaceView::NewSession {
@@ -1084,8 +1086,6 @@ impl Workspace {
             terminals: HashMap::new(),
             #[cfg(target_os = "linux")]
             displays: HashMap::new(),
-            #[cfg(target_os = "linux")]
-            app_launcher: None,
             draft_images: HashMap::new(),
             draft_files: HashMap::new(),
             voice_recording: None,
@@ -1102,6 +1102,8 @@ impl Workspace {
             deferred_connections: Vec::new(),
             deferred_connections_deadline: None,
             picker: PickerState {
+                #[cfg(all(target_os = "linux", feature = "rio-terminal"))]
+                launcher: None,
                 clone: clone::ClonePicker::new(window, cx),
                 folder_search,
                 folder_dialog_open: false,
