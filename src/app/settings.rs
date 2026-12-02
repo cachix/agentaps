@@ -6,10 +6,7 @@ use gpui_kit::component::{
 };
 use gpui_kit::{Div, FocusHandle, SharedString, Stateful, Subscription};
 
-const SETTINGS_NAV_WIDTH: f32 = 248.;
-const SETTINGS_CONTENT_WIDTH: f32 = 720.;
-const SETTINGS_CONTROL_WIDTH: f32 = 220.;
-const SETTINGS_INPUT_WIDTH: f32 = 320.;
+const SETTINGS_NAV_WIDTH: f32 = 13.5;
 const TEXT_SIZES: [u16; 13] = [
     80, 90, 100, 110, 120, 130, 140, 150, 160, 170, 180, 190, 200,
 ];
@@ -112,6 +109,7 @@ pub(super) struct SettingsPage {
     pub(super) new_agent_name: Entity<InputState>,
     pub(super) new_agent_command: Entity<InputState>,
     pub(super) focus: FocusHandle,
+    return_focus: Option<gpui_kit::WeakFocusHandle>,
     pub(super) recording: Option<Shortcut>,
     pub(super) binding_error: Option<String>,
     _subscriptions: Vec<Subscription>,
@@ -163,6 +161,7 @@ impl Workspace {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let return_focus = window.focused(cx).map(|handle| handle.downgrade());
         let mut subscriptions = Vec::new();
         let theme = Self::choice_select(
             crate::appearance::Choice::all().map(|choice| (choice, choice.label().into())),
@@ -308,6 +307,7 @@ impl Workspace {
             new_agent_name,
             new_agent_command,
             focus,
+            return_focus,
             recording: None,
             binding_error: None,
             _subscriptions: subscriptions,
@@ -363,8 +363,16 @@ impl Workspace {
 
     pub(super) fn close_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_text_settings(cx);
-        self.settings = None;
-        window.focus(&self.conversation.composer.focus_handle(cx), cx);
+        let previous = self
+            .settings
+            .take()
+            .and_then(|page| page.return_focus)
+            .and_then(|handle| handle.upgrade());
+        if let Some(focus) = previous {
+            window.focus(&focus, cx);
+        } else {
+            self.focus_session_input(window, cx);
+        }
         cx.notify();
     }
 
@@ -603,9 +611,32 @@ impl Workspace {
         self.sync_settings(window, cx);
     }
 
-    pub(super) fn render_settings(&self, page: &SettingsPage, cx: &mut Context<Self>) -> Div {
+    fn show_settings_section(
+        &mut self,
+        section: SettingsSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some(page) = &mut self.settings {
+            page.section = section;
+            page.recording = None;
+            page.binding_error = None;
+            window.focus(&page.focus, cx);
+            cx.notify();
+        }
+    }
+
+    pub(super) fn render_settings(
+        &self,
+        page: &SettingsPage,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let palette = theme::palette(cx);
         let section = page.section;
+        let width = f32::from(window.viewport_size().width) / f32::from(window.rem_size());
+        let compact = width < 52.;
+        let stack_fields = width < 39.;
         let content = match section {
             SettingsSection::Interface => settings_group(
                 [
@@ -676,15 +707,17 @@ impl Workspace {
                     page.agent_executables
                         .iter()
                         .map(|(agent, input)| {
-                            setting_row(
+                            settings_field(
                                 agent_label(agent_icon(*agent), agent_executable_label(*agent)),
-                                settings_input(input),
+                                input,
+                                stack_fields,
                                 palette,
                             )
                         })
-                        .chain(std::iter::once(setting_row(
+                        .chain(std::iter::once(settings_field(
                             agent_label(agent_icon(KnownAgent::Claude), "Claude Code executable"),
-                            settings_input(&page.claude_executable),
+                            &page.claude_executable,
+                            stack_fields,
                             palette,
                         ))),
                     palette,
@@ -714,15 +747,25 @@ impl Workspace {
                                 .gap_2()
                                 .px_4()
                                 .py_3()
-                                .child(div().w(px(160.)).child(Input::new(&page.new_agent_name)))
+                                .when(stack_fields, |row| row.flex_col().items_stretch())
+                                .child(
+                                    div()
+                                        .w(relative(0.25))
+                                        .min_w_0()
+                                        .when(stack_fields, |d| d.w_full())
+                                        .child(Input::new(&page.new_agent_name)),
+                                )
                                 .child(
                                     div()
                                         .flex_1()
                                         .min_w(px(0.))
+                                        .when(stack_fields, |d| d.flex_none().w_full())
                                         .child(Input::new(&page.new_agent_command)),
                                 )
                                 .child(
                                     Button::new("settings-add-agent")
+                                        .icon(IconName::Plus)
+                                        .when(stack_fields, |b| b.self_end())
                                         .label("Add agent")
                                         .on_click(cx.listener(|this, _, window, cx| {
                                             this.add_saved_agent(window, cx)
@@ -732,9 +775,10 @@ impl Workspace {
                     palette,
                 )),
             SettingsSection::Advanced => settings_group(
-                std::iter::once(setting_row(
+                std::iter::once(settings_field(
                     "Web Connect address",
-                    settings_input(&page.web_connect_url),
+                    &page.web_connect_url,
+                    stack_fields,
                     palette,
                 ))
                 .chain(cfg!(target_os = "linux").then(|| {
@@ -769,6 +813,85 @@ impl Workspace {
                 palette,
             ),
         };
+        let back = Button::new("close-settings")
+            .ghost()
+            .compact()
+            .icon(IconName::ArrowLeft)
+            .tooltip("Back to workspace")
+            .on_click(cx.listener(|this, _, window, cx| this.close_settings(window, cx)));
+        let heading = div().flex().items_center().gap_2().child(back).child(
+            div()
+                .text_lg()
+                .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                .child("Settings"),
+        );
+        let view = cx.entity();
+        let navigation =
+            if compact {
+                div()
+                    .w_full()
+                    .px_3()
+                    .py_2()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .bg(palette.color(SIDEBAR))
+                    .border_b_1()
+                    .border_color(palette.color(BORDER))
+                    .child(heading)
+                    .child(
+                        Button::new("settings-section-menu")
+                            .compact()
+                            .icon(section.icon())
+                            .label(section.label())
+                            .dropdown_caret(true)
+                            .dropdown_menu(move |mut menu, _, _| {
+                                for candidate in SettingsSection::ALL {
+                                    let view = view.clone();
+                                    menu = menu.item(
+                                        PopupMenuItem::new(candidate.label())
+                                            .icon(candidate.icon())
+                                            .checked(candidate == section)
+                                            .on_click(move |_, window, cx| {
+                                                view.update(cx, |this, cx| {
+                                                    this.show_settings_section(
+                                                        candidate, window, cx,
+                                                    )
+                                                })
+                                            }),
+                                    );
+                                }
+                                menu
+                            }),
+                    )
+            } else {
+                div()
+                    .w(rems(SETTINGS_NAV_WIDTH))
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .bg(palette.color(SIDEBAR))
+                    .border_r_1()
+                    .border_color(palette.color(BORDER))
+                    .child(heading.px_3().py_4())
+                    .child(
+                        div()
+                            .id("settings-navigation")
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scroll()
+                            .px_3()
+                            .pb_3()
+                            .child(div().flex().flex_col().gap_1().children(
+                                SettingsSection::ALL.map(|candidate| {
+                                    settings_nav_row(candidate, candidate == section, palette)
+                                        .on_click(cx.listener(move |this, _, window, cx| {
+                                            this.show_settings_section(candidate, window, cx)
+                                        }))
+                                }),
+                            )),
+                    )
+            };
         div()
             .track_focus(&page.focus)
             .size_full()
@@ -784,70 +907,34 @@ impl Workspace {
                     this.close_settings(window, cx);
                 }
             }))
+            .when(compact, |root| root.flex_col())
+            .child(navigation.flex_shrink_0())
             .child(
                 div()
-                    .flex_none()
-                    .h_full()
-                    .w(px(SETTINGS_NAV_WIDTH))
-                    .flex()
-                    .flex_col()
-                    .gap_1()
-                    .p_3()
-                    .bg(palette.color(SIDEBAR))
-                    .border_r_1()
-                    .border_color(palette.color(BORDER))
-                    .child(
-                        div()
-                            .px_2()
-                            .py_1()
-                            .text_xs()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(palette.color(MUTED))
-                            .child("Settings"),
-                    )
-                    .children(SettingsSection::ALL.map(|candidate| {
-                        settings_nav_row(candidate, candidate == section, palette).on_click(
-                            cx.listener(move |this, _, _, cx| {
-                                if let Some(page) = &mut this.settings {
-                                    page.section = candidate;
-                                    page.recording = None;
-                                    page.binding_error = None;
-                                }
-                                cx.notify();
-                            }),
-                        )
-                    }))
-                    .child(div().flex_1())
-                    .child(
-                        Button::new("close-settings")
-                            .ghost()
-                            .w_full()
-                            .icon(IconName::ArrowLeft)
-                            .tooltip("Back")
-                            .on_click(
-                                cx.listener(|this, _, window, cx| this.close_settings(window, cx)),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .id("settings-detail")
+                    .id(("settings-detail", section as usize))
                     .flex_1()
-                    .min_w(px(0.))
-                    .h_full()
-                    .flex()
-                    .flex_col()
-                    .gap_4()
-                    .p_6()
+                    .min_w_0()
+                    .min_h_0()
                     .overflow_y_scroll()
                     .child(
                         div()
-                            .text_lg()
-                            .font_weight(gpui_kit::FontWeight::SEMIBOLD)
-                            .text_color(palette.color(TEXT))
-                            .child(section.label()),
-                    )
-                    .child(content),
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .gap_4()
+                            .p_6()
+                            .when(compact, |detail| detail.p_4())
+                            .when(!compact, |detail| {
+                                detail.child(
+                                    div()
+                                        .text_xl()
+                                        .font_weight(gpui_kit::FontWeight::SEMIBOLD)
+                                        .text_color(palette.color(TEXT))
+                                        .child(section.label()),
+                                )
+                            })
+                            .child(content),
+                    ),
             )
     }
 }
@@ -910,7 +997,6 @@ impl Workspace {
         ];
         div()
             .w_full()
-            .max_w(px(SETTINGS_CONTENT_WIDTH))
             .flex()
             .flex_col()
             .gap_4()
@@ -994,8 +1080,22 @@ fn agent_executable_label(agent: KnownAgent) -> &'static str {
     }
 }
 
-fn settings_input(input: &Entity<InputState>) -> Div {
-    div().w(px(SETTINGS_INPUT_WIDTH)).child(Input::new(input))
+fn settings_field(
+    label: impl IntoElement,
+    input: &Entity<InputState>,
+    stacked: bool,
+    palette: Palette,
+) -> Div {
+    setting_row(
+        label,
+        div()
+            .w(relative(0.62))
+            .min_w_0()
+            .when(stacked, |d| d.w_full())
+            .child(Input::new(input)),
+        palette,
+    )
+    .when(stacked, |row| row.flex_col().items_stretch().gap_2())
 }
 
 fn settings_group_label(label: &'static str, palette: Palette) -> Div {
@@ -1037,7 +1137,9 @@ fn expansion_choices() -> [(bool, SharedString); 2] {
 
 fn settings_select<V: Clone + PartialEq + 'static>(select: &ChoiceSelect<V>) -> Div {
     div()
-        .w(px(SETTINGS_CONTROL_WIDTH))
+        .min_w_0()
+        .w(relative(0.52))
+        .max_w(rems(23.))
         .child(Select::new(select).w_full())
 }
 
@@ -1045,7 +1147,7 @@ fn settings_nav_row(section: SettingsSection, selected: bool, palette: Palette) 
     div()
         .id(("settings-section", section as usize))
         .w_full()
-        .h(px(30.))
+        .min_h(rems(2.125))
         .flex()
         .items_center()
         .gap_2()
@@ -1065,7 +1167,6 @@ fn settings_nav_row(section: SettingsSection, selected: bool, palette: Palette) 
 fn settings_group(rows: impl IntoIterator<Item = Div>, palette: Palette) -> Div {
     div()
         .w_full()
-        .max_w(px(SETTINGS_CONTENT_WIDTH))
         .flex()
         .flex_col()
         .rounded_lg()
@@ -1089,6 +1190,6 @@ fn setting_row(label: impl IntoElement, control: impl IntoElement, palette: Pale
         .gap_3()
         .px_4()
         .py_3()
-        .child(div().text_color(palette.color(TEXT)).child(label))
+        .child(div().min_w_0().text_color(palette.color(TEXT)).child(label))
         .child(control)
 }
