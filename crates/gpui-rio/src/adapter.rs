@@ -89,6 +89,12 @@ macro_rules! __bind_gpui {
                 _poll: Task<()>,
             }
 
+            impl Focusable for Terminal {
+                fn focus_handle(&self, _: &App) -> FocusHandle {
+                    self.focus.clone()
+                }
+            }
+
             impl Drop for Terminal {
                 fn drop(&mut self) {
                     // The PTY owner terminates and reaps the shell, away from the UI thread.
@@ -242,6 +248,18 @@ macro_rules! __bind_gpui {
                     cx.notify();
                 }
 
+                pub fn copy(&self, cx: &mut App) {
+                    if let Some(text) = self.grid.lock().selection_to_string() {
+                        cx.write_to_clipboard(ClipboardItem::new_string(text));
+                    }
+                }
+
+                pub fn paste(&mut self, cx: &mut Context<Self>) {
+                    if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+                        self.input(&text, true, cx);
+                    }
+                }
+
                 fn key_down(&mut self, event: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
                     let key = &event.keystroke;
                     let clipboard = if cfg!(target_os = "macos") {
@@ -250,16 +268,12 @@ macro_rules! __bind_gpui {
                         key.modifiers.control && key.modifiers.shift
                     };
                     if clipboard && key.key == "v" {
-                        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
-                            self.input(&text, true, cx);
-                        }
+                        self.paste(cx);
                         cx.stop_propagation();
                         return;
                     }
                     if clipboard && key.key == "c" {
-                        if let Some(text) = self.grid.lock().selection_to_string() {
-                            cx.write_to_clipboard(ClipboardItem::new_string(text));
-                        }
+                        self.copy(cx);
                         cx.stop_propagation();
                         return;
                     }

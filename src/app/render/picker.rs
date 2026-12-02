@@ -233,6 +233,32 @@ impl Workspace {
         }
         .map(ProjectView::display_path)
         .unwrap_or_default();
+        let picker_action = |id: &'static str, label: &'static str, icon| {
+            Button::new(id)
+                .accessibility_label(label)
+                .tab_stop(true)
+                .w_full()
+                .h(px(52.))
+                .px_4()
+                .rounded_lg()
+                .bg(palette.color(SURFACE))
+                .border_color(palette.color(BORDER))
+                .child(
+                    div()
+                        .w_full()
+                        .flex()
+                        .items_center()
+                        .gap_3()
+                        .text_base()
+                        .text_color(palette.color(TEXT))
+                        .child(
+                            Icon::new(icon)
+                                .size(px(18.))
+                                .text_color(palette.color(ACCENT)),
+                        )
+                        .child(label),
+                )
+        };
         chat = chat.child(
             div()
                 .id("picker-page")
@@ -336,29 +362,11 @@ impl Workspace {
                                 .border_color(palette.color(BORDER))
                                 .bg(palette.color(SURFACE))
                                 .p_2()
-                                .child(Input::new(&self.picker.input).cleanable(true)),
+                                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()).child(Input::new(&self.picker.input).cleanable(true)),
                         )
                         .when(is_folders, |element| {
                             element.child(
-                                div()
-                                    .id("choose-folder")
-                                    .cursor_pointer()
-                                    .rounded_lg()
-                                    .border_1()
-                                    .border_color(palette.color(BORDER))
-                                    .bg(palette.color(SURFACE))
-                                    .px_4()
-                                    .py_3()
-                                    .flex()
-                                    .items_center()
-                                    .gap_3()
-                                    .hover(|style| style.bg(palette.color(HOVER)))
-                                    .child(
-                                        Icon::new(IconName::Folder)
-                                            .size(px(18.))
-                                            .text_color(palette.color(ACCENT)),
-                                    )
-                                    .child("Choose Folder…")
+picker_action("choose-folder", "Choose Folder…", IconName::Folder)
                                     .on_click(self.pane_listener(cx, |this, _, window, cx| {
                                         this.choose_folder(window, cx)
                                     })),
@@ -366,27 +374,13 @@ impl Workspace {
                         })
                         .when(matches!(step, PickerStep::Folders), |element| {
                             element.child(
-                                div()
-                                    .id("clone-repository")
-                                    .cursor_pointer()
-                                    .rounded_lg()
-                                    .border_1()
-                                    .border_color(palette.color(BORDER))
-                                    .bg(palette.color(SURFACE))
-                                    .px_4()
-                                    .py_3()
-                                    .flex()
-                                    .items_center()
-                                    .gap_3()
-                                    .hover(|style| style.bg(palette.color(HOVER)))
-                                    .child(
-                                        Icon::new(IconName::Folder)
-                                            .size(px(18.))
-                                            .text_color(palette.color(ACCENT)),
-                                    )
-                                    .child("Clone repository…")
+picker_action("clone-repository", "Clone repository…", IconName::Folder)
                                     .on_click(self.pane_listener(cx, |this, _, window, cx| this.open_clone(window, cx))),
                             )
+                        })
+                        .when(matches!(step, PickerStep::Folders) && self.can_new_terminal_pane(), |element| {
+                            element.child(picker_action("picker-new-terminal", "New terminal", IconName::SquareTerminal)
+                                    .on_click(self.pane_listener(cx, |this, _, window, cx| this.new_terminal_pane(None, window, cx))))
                         })
                         .child(
                             div()

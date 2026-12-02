@@ -952,6 +952,10 @@ impl Workspace {
                 vec![
                     Shortcut::NewSession,
                     Shortcut::QuickOpen,
+                    Shortcut::FocusPane(crate::panes::PaneSide::Left),
+                    Shortcut::FocusPane(crate::panes::PaneSide::Down),
+                    Shortcut::FocusPane(crate::panes::PaneSide::Up),
+                    Shortcut::FocusPane(crate::panes::PaneSide::Right),
                     Shortcut::OpenSettings,
                     Shortcut::ToggleSidebar,
                     Shortcut::ToggleDiff,
@@ -1040,7 +1044,7 @@ impl Workspace {
                         let recording = page.recording == Some(shortcut);
                         setting_row(
                             div().flex_1().min_w(px(0.)).text_sm().child(shortcut.label()),
-                            Button::new(("record-key-binding", shortcut as usize))
+                            Button::new(format!("record-key-binding-{}", shortcut.id()))
                                 .ghost()
                                 .label(if recording { "Press new keys…".to_owned() } else { self.shortcut_label(shortcut) })
                                 .tooltip("Click to change this shortcut")

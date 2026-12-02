@@ -5,7 +5,6 @@ description: Sessions, split panes, themes, diffs, the terminal, and SSH project
 
 - **Keep projects and conversations together.** Agentaps saves harness session references and queued prompts. Conversation history stays in the harness and is replayed when you reopen a session. Agent-supplied session titles appear in the desktop header and when you hover over a session in the sidebar. Select the project path beside Diff to move a session to another folder; the agent reconnects there with fresh context, and the previous session remains in the archive. On launch, Agentaps reconnects agents and resumes sessions when they support it. You can archive sessions or reset an agent's context, which archives the previous session. Forking a reply starts a new session with the visible conversation as context.
 - **Copy messages and links.** Hover over a message and select **Copy** to copy its text. In the desktop app, right-click a link in a conversation to copy its address. A **Link copied** confirmation appears. Left-click or middle-click the link to open it.
-- **View chats together.** Use the session **••• menu** to **Split Right** or **Split Down**, then select a sidebar session or create one in the new pane. Empty panes keep a small **••• menu** in the top-right corner. Split any pane again, drag dividers to resize, and use **Close Pane** to remove a view while its agent keeps running. Sidebar selections open in the active pane; sessions already visible receive focus. Layouts restore on restart, and the shared Diff panel follows the active pane. Right-click a sidebar session and select **Open to the Side** to open it in a right-hand split. You can also press **Cmd/Ctrl+K**, highlight a result, and press **Option/Alt+Enter**. Typing and moving through results leaves the pane layout in place. Press **Enter** to open the highlighted session normally.
 - **Choose your theme.** Open **Theme** using the settings button at the bottom of the sidebar. Choose Agentaps, System, or a bundled light or dark palette. Agentaps follows the desktop light/dark scheme using its own palettes; bundled presets keep their selected scheme. The choice and zoom are remembered across restarts. On Linux, System follows the current GTK or Qt theme, including desktop settings changes.
 - **Review local changes.** Select **Diff** in a conversation to inspect staged and unstaged changes against HEAD. Open files in unified or split view. The diff refreshes as the checkout changes.
 - **Open a terminal.** Use the terminal icon or **Ctrl+T** for a shell below the composer in local macOS and Linux sessions. See the [terminal guide](/terminal/).
@@ -16,6 +15,27 @@ description: Sessions, split panes, themes, diffs, the terminal, and SSH project
 In the composer, **Enter** sends a prompt and **Ctrl+Enter** inserts a newline. Type `/` for agent commands, `@` to find a project file, or start with `!` to ask the agent to run a shell command. Prompts sent while an agent is busy are queued. **Up/Down** recalls earlier prompts when the composer is empty. Paste an image or drop an image file on the composer to send it with your prompt when the agent accepts images. To attach other files, use **+** under the composer or drop them on it. Text files go to the agent with their contents when it supports embedded context; other files are sent as links.
 
 Use **Record** beside the attachment menu, then **Stop** and Send, to have an audio-capable agent transcribe and answer your spoken request. Recordings stop after two minutes. WAV, MP3, Ogg, FLAC, M4A, and WebM audio files can also be attached directly. Audio controls require the agent to advertise ACP audio support. When support is unavailable for Codex or Claude, hover Record for a link to the corresponding upstream pull request or issue.
+
+## Desktop panes
+
+Open the **•••** menu in any pane, or right-click its background. Choose **Split Right** or **Split Down**, then select a session or create one. You can split the new pane again. To open a sidebar session in a right-hand split, right-click it and choose **Open to the Side**. In session search, **Option/Alt+Enter** opens the highlighted session to the side. **Enter** opens it in the active pane. Selecting a session already on screen focuses its pane.
+
+| To | Gesture |
+| --- | --- |
+| Swap two panes | Hold **Alt** and left-drag from anywhere in one pane to the center of the other. |
+| Move a pane beside, above, or below another | Hold **Alt** and left-drag to the matching edge. The guide shows where the pane will land. |
+| Resize panes | Drag a divider, or hold **Alt** and right-drag inside a pane to move its nearest horizontal and vertical dividers. |
+| Cancel an Alt drag | Press **Escape** before releasing the mouse button. |
+
+Use **Option** for **Alt** on macOS. Agentaps restores the pane layout and focus on restart. The shared Diff panel follows the active pane.
+
+Hold **Alt** and press an arrow key to focus the adjacent pane. **Alt+H/J/K/L** also moves left, down, up, or right. Change these shortcuts under **Key Bindings** in Settings.
+
+### Terminal panes
+
+On Linux and macOS, choose **New terminal** on the project picker to open a shell directly in that pane. You can also open a terminal from any pane menu. **Split Terminal Right** and **Split Terminal Down** open one in a new pane. The shell starts in the pane’s local project folder, or your home folder when the pane has no project.
+
+The **×** button and **Close Pane** close the view. Its session stays in the sidebar, and a running agent or shell keeps running. **Archive session** archives the session and stops its running agent or shell.
 
 ## System tray
 
