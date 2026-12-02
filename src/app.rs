@@ -63,6 +63,8 @@ mod terminal;
 mod tests;
 mod tool_activity;
 mod tray;
+#[cfg(target_os = "linux")]
+mod wayland;
 
 use self::{agent::*, elicitation::*, tool_activity::*};
 use crate::session::*;
@@ -533,6 +535,8 @@ struct Workspace {
         any(target_os = "linux", target_os = "macos")
     ))]
     terminals: HashMap<u64, terminal::SessionTerminal>,
+    #[cfg(target_os = "linux")]
+    displays: HashMap<u64, crate::wayland::SessionDisplay>,
     draft_images: HashMap<u64, Vec<ChatImage>>,
     draft_files: HashMap<u64, Vec<ChatFile>>,
     voice_recording: Option<crate::audio::Recording>,
@@ -717,6 +721,10 @@ impl Workspace {
     }
 
     fn set_pane_view(&mut self, view: WorkspaceView, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(all(target_os = "linux", feature = "rio-terminal"))]
+        if self.view != view {
+            self.picker.launcher = None;
+        }
         if !matches!(
             view,
             WorkspaceView::NewSession {
@@ -1076,6 +1084,8 @@ impl Workspace {
                 any(target_os = "linux", target_os = "macos")
             ))]
             terminals: HashMap::new(),
+            #[cfg(target_os = "linux")]
+            displays: HashMap::new(),
             draft_images: HashMap::new(),
             draft_files: HashMap::new(),
             voice_recording: None,
@@ -1092,6 +1102,8 @@ impl Workspace {
             deferred_connections: Vec::new(),
             deferred_connections_deadline: None,
             picker: PickerState {
+                #[cfg(all(target_os = "linux", feature = "rio-terminal"))]
+                launcher: None,
                 clone: clone::ClonePicker::new(window, cx),
                 folder_search,
                 folder_dialog_open: false,
@@ -1301,6 +1313,8 @@ impl Workspace {
                     this.poll_events(window, cx);
                     this.poll_sync_counts(cx);
                     this.tick_panes(window, cx);
+                    #[cfg(target_os = "linux")]
+                    this.poll_displays(window, cx);
                     #[cfg(all(
                         feature = "rio-terminal",
                         any(target_os = "linux", target_os = "macos")
@@ -1840,6 +1854,10 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        #[cfg(target_os = "linux")]
+        if self.prepare_app_archive(project_index, None, window, cx) {
+            return;
+        }
         // Archive the displayed session last so its replacement is outside this project.
         let current = self
             .view
@@ -1849,14 +1867,29 @@ impl Workspace {
             if current.is_some_and(|session| session.agent_index == agent_index) {
                 continue;
             }
-            self.set_archived(project_index, agent_index, true, window, cx);
+            self.apply_archived(project_index, agent_index, true, window, cx);
         }
         if let Some(session) = current {
-            self.set_archived(project_index, session.agent_index, true, window, cx);
+            self.apply_archived(project_index, session.agent_index, true, window, cx);
         }
     }
 
     fn set_archived(
+        &mut self,
+        project_index: usize,
+        agent_index: usize,
+        archived: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        #[cfg(target_os = "linux")]
+        if archived && self.prepare_app_archive(project_index, Some(agent_index), window, cx) {
+            return;
+        }
+        self.apply_archived(project_index, agent_index, archived, window, cx);
+    }
+
+    fn apply_archived(
         &mut self,
         project_index: usize,
         agent_index: usize,
@@ -1869,6 +1902,7 @@ impl Workspace {
             return;
         }
         if archived {
+            self.notice = None;
             let agent_id = agent.config.id;
             agent.controller.archive();
             agent.elicitations.clear();
@@ -2091,6 +2125,17 @@ impl Workspace {
     fn focus_session_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(session) = self.view.displayed_session() {
             let config = &self.projects[session.project_index].agents[session.agent_index].config;
+            #[cfg(target_os = "linux")]
+            if let Some(panel) = self.session_window_panel(session, cx)
+                && (config.terminal
+                    || self
+                        .pane_bounds
+                        .get(&self.pane_id)
+                        .is_some_and(|b| f32::from(b.get().size.width) < 720.))
+            {
+                panel.update(cx, |p, cx| p.focus(window, cx));
+                return;
+            }
             if config.terminal {
                 #[cfg(all(
                     feature = "rio-terminal",

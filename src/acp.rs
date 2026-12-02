@@ -57,7 +57,8 @@ pub struct Connection {
     pub id: u64,
     child: Child,
     outgoing: Sender<Value>,
-    _cli_server: Option<crate::cli::Server>,
+    cli_server: Option<crate::cli::Server>,
+    session_windows: bool,
 }
 
 impl Connection {
@@ -67,6 +68,7 @@ impl Connection {
         cwd: &Path,
         ssh_host: Option<&str>,
         claude_executable: Option<&Path>,
+        environment: &[(String, String)],
         events: Sender<Event>,
     ) -> Result<Self, String> {
         static NEXT_CONNECTION_ID: AtomicU64 = AtomicU64::new(1);
@@ -89,7 +91,10 @@ impl Connection {
             ssh
         } else {
             let mut local = Command::new(program);
-            local.args(args).current_dir(cwd);
+            local
+                .args(args)
+                .current_dir(cwd)
+                .envs(environment.iter().map(|(k, v)| (k, v)));
             local
         };
         process
@@ -190,7 +195,10 @@ impl Connection {
             id: connection_id,
             child,
             outgoing,
-            _cli_server: cli_server,
+            cli_server,
+            session_windows: environment
+                .iter()
+                .any(|(key, _)| key == "AGENTAPS_APP_SOCKET"),
         })
     }
 
@@ -201,9 +209,9 @@ impl Connection {
     }
 
     pub fn session_skill(&self, embed: bool) -> Option<Value> {
-        self._cli_server
+        self.cli_server
             .as_ref()
-            .map(|_| crate::cli::skill_context(embed))
+            .map(|_| crate::cli::skill_context(embed, self.session_windows))
     }
 }
 
@@ -288,6 +296,7 @@ mod tests {
             Path::new("/"),
             None,
             None,
+            &[],
             tx,
         )
         .unwrap();
@@ -343,7 +352,8 @@ mod tests {
         let script = "IFS= read -r request; printf '%s\\n' '{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"protocolVersion\":1}}'";
         let command = vec!["/bin/sh".into(), "-c".into(), script.into()];
         let (tx, rx) = mpsc::channel();
-        let connection = Connection::spawn(7, &command, Path::new("/"), None, None, tx).unwrap();
+        let connection =
+            Connection::spawn(7, &command, Path::new("/"), None, None, &[], tx).unwrap();
         connection
             .send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}))
             .unwrap();

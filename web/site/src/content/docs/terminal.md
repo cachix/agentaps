@@ -10,6 +10,12 @@ coding sessions show their agent's icon before the status indicator. Terminal
 session entries survive app restarts, but their shells do not. Select **Open
 terminal** to start a fresh shell.
 
+On a Linux Wayland desktop, run `agentaps app PROGRAM [ARGUMENT ...]` to open a
+compatible app in the same terminal pane. The prompt returns when the first
+window appears. Use **← Terminal** to return to your shell or **Return to app**
+to see the window again. Closing the last app reveals the same shell. Run the
+program directly to open it on the desktop.
+
 You can also open a terminal drawer with
 the terminal icon at the bottom-right corner beneath the composer in a local session. The panel runs
 your `$SHELL` (or `/bin/sh`) in the session's project directory. Hiding the panel,

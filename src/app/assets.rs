@@ -8,7 +8,16 @@ pub(super) struct AppAssets;
 
 gpui_kit::assets::icon_assets!(
     SettingsAssets,
-    [Keyboard, SquareTerminal, Mic, CircleStop, ListFilter]
+    [
+        Keyboard,
+        SquareTerminal,
+        Mic,
+        CircleStop,
+        ListFilter,
+        AppWindow,
+        Play,
+        ExternalLink
+    ]
 );
 
 const APP_ASSETS: [(&str, &[u8]); 6] = [

@@ -17,6 +17,11 @@ const ADDRESS_ENV: &str = "AGENTAPS_CONTROL_ADDR";
 const TOKEN_ENV: &str = "AGENTAPS_CONTROL_AUTH";
 const TIMEOUT: Duration = Duration::from_secs(10);
 const SESSION_SKILL: &str = include_str!("../skills/agentaps/SKILL.md");
+const SESSION_WINDOW_SKILL: &str = concat!(
+    include_str!("../skills/agentaps/SKILL.md"),
+    "\n",
+    include_str!("../skills/agentaps/wayland.md"),
+);
 const SESSION_SKILL_URI: &str = "agentaps://skills/agentaps/SKILL.md";
 const NEW_SESSION_HELP: &str = "Usage: agentaps new-session [--no-open] [--json]\n\n  --no-open  Create the session without opening a desktop pane\n  --json     Print the Agentaps session ID as JSON\n  -h, --help Show this help";
 
@@ -40,19 +45,28 @@ pub fn run_toggle(mut args: impl Iterator<Item = OsString>) -> ExitCode {
     }
 }
 
-pub(crate) fn skill_context(embed: bool) -> serde_json::Value {
+pub(crate) fn skill_context(embed: bool, session_windows: bool) -> serde_json::Value {
+    let instructions = if session_windows {
+        SESSION_WINDOW_SKILL
+    } else {
+        SESSION_SKILL
+    };
     if embed {
         serde_json::json!({"type":"resource","resource":{
-            "uri":SESSION_SKILL_URI,"mimeType":"text/markdown","text":SESSION_SKILL
+            "uri":SESSION_SKILL_URI,"mimeType":"text/markdown","text":instructions
         }})
     } else {
-        serde_json::json!({"type":"text","text":SESSION_SKILL})
+        serde_json::json!({"type":"text","text":instructions})
     }
 }
 
 pub(crate) fn is_skill_context(block: &serde_json::Value) -> bool {
     (block["type"] == "resource" && block["resource"]["uri"] == SESSION_SKILL_URI)
-        || (block["type"] == "text" && block["text"] == SESSION_SKILL)
+        || (block["type"] == "text"
+            && matches!(
+                block["text"].as_str(),
+                Some(SESSION_SKILL | SESSION_WINDOW_SKILL)
+            ))
 }
 
 pub fn run_new_session(args: impl Iterator<Item = OsString>) -> ExitCode {

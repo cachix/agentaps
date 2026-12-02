@@ -191,6 +191,10 @@ impl Workspace {
                         })),
                 );
             }
+            #[cfg(all(target_os = "linux", feature = "rio-terminal"))]
+            if self.terminal_picker_available(cx) {
+                results = results.children(self.picker_launcher_row(cx));
+            }
             if !query.trim().is_empty() {
                 let custom_selected = self.picker.selection
                     == match_count + usize::from(self.terminal_picker_available(cx));
@@ -381,6 +385,11 @@ picker_action("clone-repository", "Clone repository…", IconName::Folder)
                         .when(matches!(step, PickerStep::Folders) && self.can_new_terminal_pane(), |element| {
                             element.child(picker_action("picker-new-terminal", "New terminal", IconName::SquareTerminal)
                                     .on_click(self.pane_listener(cx, |this, _, window, cx| this.new_terminal_pane(None, window, cx))))
+                        })
+                        .map(|element| {
+                            #[cfg(all(target_os = "linux", feature = "rio-terminal"))]
+                            let element = element.when(matches!(step, PickerStep::Folders), |element| element.children(self.picker_launcher_row(cx)));
+                            element
                         })
                         .child(
                             div()

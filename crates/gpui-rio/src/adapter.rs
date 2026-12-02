@@ -107,6 +107,14 @@ macro_rules! __bind_gpui {
                     options: TerminalOptions,
                     cx: &mut App,
                 ) -> anyhow::Result<Entity<Self>> {
+                    Self::spawn_with_env(options, Vec::new(), cx)
+                }
+
+                pub fn spawn_with_env(
+                    options: TerminalOptions,
+                    mut environment: Vec<(String, String)>,
+                    cx: &mut App,
+                ) -> anyhow::Result<Entity<Self>> {
                     let TerminalOptions { command, working_directory, style } = options;
                     let (events, receiver) = mpsc::channel();
                     let listener = Listener {
@@ -124,6 +132,10 @@ macro_rules! __bind_gpui {
                         10_000,
                     )));
                     // Use xterm's installed terminfo rather than requiring Rio's custom entry.
+                    environment.extend([
+                        ("TERM".into(), "xterm-256color".into()),
+                        ("COLORTERM".into(), "truecolor".into()),
+                    ]);
                     let pty = rio_vt::teletypewriter::create_pty_with_spawn(
                         Some(&command),
                         vec![],
@@ -133,10 +145,7 @@ macro_rules! __bind_gpui {
                                 .ok_or_else(|| anyhow::anyhow!("Terminal directory is not valid UTF-8"))?
                                 .into(),
                         ),
-                        Some(vec![
-                            ("TERM".into(), "xterm-256color".into()),
-                            ("COLORTERM".into(), "truecolor".into()),
-                        ]),
+                        Some(environment),
                         80,
                         24,
                         0,

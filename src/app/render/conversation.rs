@@ -12,13 +12,17 @@ impl Workspace {
     pub(in crate::app) fn render_conversation(
         &self,
         mut chat: Div,
-        project_index: usize,
-        agent_index: usize,
+        session: SessionLocation,
         pane_width: f32,
+        #[cfg(target_os = "linux")] compact_app: bool,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let palette = theme::palette(cx);
+        let SessionLocation {
+            project_index,
+            agent_index,
+        } = session;
         let compact_header = pane_width < 600. * self.font_scale;
         let compact_footer = pane_width < 600. * self.font_scale;
         let project = &self.projects[project_index];
@@ -306,6 +310,17 @@ impl Workspace {
                         }),
                     )
                     .min_w(px(220.));
+                #[cfg(target_os = "linux")]
+                let menu = if menu_view
+                    .read(cx)
+                    .displays
+                    .get(&agent_id)
+                    .is_some_and(|d| d.attached)
+                {
+                    Self::app_window_menu(&menu_view, menu, pane_id, agent_id, cx)
+                } else {
+                    menu
+                };
                 Self::pane_menu_items(
                     menu.item(PopupMenuItem::separator()),
                     pane_id,
@@ -401,7 +416,34 @@ impl Workspace {
                                 }
                             }))
                     }),
-            )
+            );
+        #[cfg(target_os = "linux")]
+        let project_controls = project_controls.when_some(
+            self.displays
+                .get(&agent.config.id)
+                .filter(|display| display.attached),
+            |controls, display| {
+                let id = agent.config.id;
+                let label = if compact_app {
+                    "Back to chat"
+                } else if display.showing {
+                    "Hide app"
+                } else {
+                    "Show app"
+                };
+                controls.child(
+                    Button::new(("session-apps", id))
+                        .compact()
+                        .icon(gpui_kit::assets::IconName::AppWindow)
+                        .label(label)
+                        .selected(display.showing)
+                        .on_click(self.pane_listener(cx, move |this, _, window, cx| {
+                            this.toggle_apps(id, window, cx)
+                        })),
+                )
+            },
+        );
+        let project_controls = project_controls
             .child(session_menu)
             .child(self.pane_close_button(cx));
         chat = chat.child(
@@ -419,6 +461,20 @@ impl Workspace {
                 .child(agent_controls)
                 .child(project_controls),
         );
+        #[cfg(target_os = "linux")]
+        {
+            if compact_app
+                && let Some(panel) = self.session_window_panel(
+                    SessionLocation {
+                        project_index,
+                        agent_index,
+                    },
+                    cx,
+                )
+            {
+                return chat.child(div().flex_1().min_h_0().child(panel));
+            }
+        }
         let pane_id = self.pane_id;
         let agent_id = agent.config.id;
         let view = cx.entity().clone();
