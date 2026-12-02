@@ -1,6 +1,7 @@
 use super::*;
 use crate::diff_view;
 use gpui_kit::ExternalPaths;
+use gpui_kit::assets::IconName;
 use gpui_kit::base::Selectable;
 use gpui_kit::component::attachment::{
     Attachment, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle,
@@ -81,9 +82,10 @@ impl Workspace {
             Button::new(format!("agent-select-{}", agent.config.id))
                 .ghost()
                 .compact()
-                .when_some(known_agent(&agent.config.command), |button, known| {
-                    button.icon(agent_icon(known))
-                })
+                .icon(
+                    known_agent(&agent.config.command)
+                        .map_or_else(|| Icon::new(IconName::Bot), agent_icon),
+                )
                 .label(agent.name.clone())
                 .dropdown_caret(true)
                 .dropdown_menu(move |mut menu, _, _| {
@@ -141,8 +143,9 @@ impl Workspace {
                     let view = view.clone();
                     menu.item(PopupMenuItem::separator())
                         .item(
-                            PopupMenuItem::new("Choose agent or custom command…").on_click(
-                                move |_, window, cx| {
+                            PopupMenuItem::new("Choose agent or custom command…")
+                                .icon(IconName::SquareTerminal)
+                                .on_click(move |_, window, cx| {
                                     view.update(cx, |this, cx| {
                                         if !this.activate_session_pane(pane_id, agent_id, cx) {
                                             return;
@@ -153,8 +156,7 @@ impl Workspace {
                                             cx,
                                         );
                                     });
-                                },
-                            ),
+                                }),
                         )
                         .min_w(px(180.))
                         .max_h(px(320.))
@@ -246,6 +248,7 @@ impl Workspace {
                     .when(local_claude, |menu| {
                         menu.item(
                             PopupMenuItem::new("Sign in to Claude…")
+                                .icon(IconName::LogIn)
                                 .disabled(!can_sign_in)
                                 .on_click(move |_, _, cx| {
                                     sign_in_view.update(cx, |this, cx| {
@@ -257,17 +260,20 @@ impl Workspace {
                         )
                     })
                     .item(
-                        PopupMenuItem::new("Rename session…").on_click(move |_, window, cx| {
-                            rename_view.update(cx, |this, cx| {
-                                if !this.activate_session_pane(pane_id, agent_id, cx) {
-                                    return;
-                                }
-                                this.open_rename_session(agent_id, window, cx);
-                            });
-                        }),
+                        PopupMenuItem::new("Rename session…")
+                            .icon(IconName::Pencil)
+                            .on_click(move |_, window, cx| {
+                                rename_view.update(cx, |this, cx| {
+                                    if !this.activate_session_pane(pane_id, agent_id, cx) {
+                                        return;
+                                    }
+                                    this.open_rename_session(agent_id, window, cx);
+                                });
+                            }),
                     )
                     .item(
                         PopupMenuItem::new("Reset context")
+                            .icon(IconName::RotateCcw)
                             .disabled(!can_reset)
                             .on_click(move |_, _, cx| {
                                 reset_view.update(cx, |this, cx| {
@@ -279,8 +285,9 @@ impl Workspace {
                             }),
                     )
                     .item(
-                        PopupMenuItem::new("New session with another agent…").on_click(
-                            move |_, window, cx| {
+                        PopupMenuItem::new("New session with another agent…")
+                            .icon(IconName::MessageSquarePlus)
+                            .on_click(move |_, window, cx| {
                                 agent_view.update(cx, |this, cx| {
                                     if !this.activate_session_pane(pane_id, agent_id, cx) {
                                         return;
@@ -291,27 +298,22 @@ impl Workspace {
                                         cx,
                                     );
                                 });
-                            },
-                        ),
+                            }),
                     )
-                    .item(PopupMenuItem::separator())
                     .item(
-                        PopupMenuItem::new("Archive session").on_click(move |_, window, cx| {
-                            archive_view.update(cx, |this, cx| {
-                                if !this.activate_session_pane(pane_id, agent_id, cx) {
-                                    return;
-                                }
-                                this.set_archived(project_index, agent_index, true, window, cx);
-                            });
-                        }),
+                        PopupMenuItem::new("Archive session")
+                            .icon(IconName::Inbox)
+                            .on_click(move |_, window, cx| {
+                                archive_view.update(cx, |this, cx| {
+                                    if !this.activate_session_pane(pane_id, agent_id, cx) {
+                                        return;
+                                    }
+                                    this.set_archived(project_index, agent_index, true, window, cx);
+                                });
+                            }),
                     )
                     .min_w(px(220.));
-                Self::pane_menu_items(
-                    menu.item(PopupMenuItem::separator()),
-                    pane_id,
-                    &menu_view,
-                    cx,
-                )
+                Self::pane_menu_items(menu, pane_id, &menu_view, cx)
             });
         let project_controls = div()
             .flex()
@@ -324,13 +326,16 @@ impl Workspace {
             .child(
                 div()
                     .id("project-path")
-                    .min_w(px(0.))
-                    .truncate()
+                    .min_w_0()
+                    .flex()
+                    .items_center()
+                    .gap_1()
                     .text_xs()
                     .text_color(palette.color(MUTED))
                     .cursor_pointer()
                     .hover(|style| style.text_color(palette.color(TEXT)))
-                    .child(location.clone())
+                    .child(Icon::new(IconName::FolderOpen).size(rems(0.875)))
+                    .child(div().min_w_0().truncate().child(location.clone()))
                     .tooltip(move |window, cx| {
                         Tooltip::new(format!("Change folder: {location}")).build(window, cx)
                     })
@@ -365,7 +370,8 @@ impl Workspace {
                         div()
                             .flex()
                             .items_center()
-                            .gap_2()
+                            .gap_1()
+                            .child(Icon::new(IconName::GitCompareArrows).size(rems(0.875)))
                             .child(if has_diff && diff_shown {
                                 "Hide diff"
                             } else {
@@ -1423,21 +1429,25 @@ impl Workspace {
                     )
                     .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
                         let view = view.clone();
-                        menu.item(PopupMenuItem::label(usage.clone()))
-                            .item(PopupMenuItem::separator())
-                            .item(
-                                PopupMenuItem::new("Reset context")
-                                    .disabled(!can_reset)
-                                    .on_click(move |_, _, cx| {
-                                        view.update(cx, |this, cx| {
-                                            if !this.activate_session_pane(pane_id, agent_id, cx) {
-                                                return;
-                                            }
-                                            this.reset_context(project_index, agent_index, cx);
-                                        });
-                                    }),
-                            )
-                            .min_w(px(200.))
+                        menu.item(
+                            PopupMenuItem::new(usage.clone())
+                                .icon(IconName::Gauge)
+                                .disabled(true),
+                        )
+                        .item(
+                            PopupMenuItem::new("Reset context")
+                                .icon(IconName::RotateCcw)
+                                .disabled(!can_reset)
+                                .on_click(move |_, _, cx| {
+                                    view.update(cx, |this, cx| {
+                                        if !this.activate_session_pane(pane_id, agent_id, cx) {
+                                            return;
+                                        }
+                                        this.reset_context(project_index, agent_index, cx);
+                                    });
+                                }),
+                        )
+                        .min_w(px(200.))
                     }),
             );
         }

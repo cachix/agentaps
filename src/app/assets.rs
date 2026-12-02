@@ -7,8 +7,21 @@ use std::borrow::Cow;
 pub(super) struct AppAssets;
 
 gpui_kit::assets::icon_assets!(
-    SettingsAssets,
-    [Keyboard, SquareTerminal, Mic, CircleStop, ListFilter]
+    WorkspaceAssets,
+    [
+        Keyboard,
+        SquareTerminal,
+        Mic,
+        CircleStop,
+        ListFilter,
+        LogIn,
+        Pencil,
+        RotateCcw,
+        Gauge,
+        MessageSquarePlus,
+        GitCompareArrows,
+        GitFork
+    ]
 );
 
 const APP_ASSETS: [(&str, &[u8]); 6] = [
@@ -48,7 +61,7 @@ impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
         match APP_ASSETS.iter().find(|(asset, _)| *asset == path) {
             Some((_, bytes)) => Ok(Some(Cow::Borrowed(bytes))),
-            None => match SettingsAssets.load(path)? {
+            None => match WorkspaceAssets.load(path)? {
                 Some(icon) => Ok(Some(icon)),
                 None => Assets.load(path),
             },
@@ -57,7 +70,7 @@ impl AssetSource for AppAssets {
 
     fn list(&self, path: &str) -> Result<Vec<SharedString>> {
         let mut assets = Assets.list(path)?;
-        assets.extend(SettingsAssets.list(path)?);
+        assets.extend(WorkspaceAssets.list(path)?);
         assets.extend(
             APP_ASSETS
                 .iter()

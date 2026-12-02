@@ -429,13 +429,15 @@ impl Workspace {
                 let target = view.read(cx).pane_layout.focused;
                 let view = view.clone();
                 menu.item(
-                    PopupMenuItem::new("Open to the Side").on_click(move |_, window, cx| {
-                        view.update(cx, |this, cx| {
-                            if let Some(location) = this.agent_location(agent_id) {
-                                this.open_session_to_side(location, target, window, cx);
-                            }
-                        });
-                    }),
+                    PopupMenuItem::new("Open to the Side")
+                        .icon(IconName::PanelRight)
+                        .on_click(move |_, window, cx| {
+                            view.update(cx, |this, cx| {
+                                if let Some(location) = this.agent_location(agent_id) {
+                                    this.open_session_to_side(location, target, window, cx);
+                                }
+                            });
+                        }),
                 )
             });
             if nested_sidebar {
@@ -539,6 +541,9 @@ impl Workspace {
                 .child(
                     div()
                         .id(("project-toggle", project_index))
+                        .flex()
+                        .items_center()
+                        .gap_1()
                         .flex_shrink_1()
                         .min_w(px(0.))
                         .max_w(relative(0.55))
@@ -553,7 +558,19 @@ impl Workspace {
                                     this.toggle_project(project_index, cx);
                                 }))
                         })
-                        .child(name),
+                        .when(has_sessions, |row| {
+                            row.child(
+                                Icon::new(if collapsed {
+                                    IconName::Folder
+                                } else {
+                                    IconName::FolderOpen
+                                })
+                                .size(rems(0.875))
+                                .flex_shrink_0()
+                                .text_color(palette.color(MUTED)),
+                            )
+                        })
+                        .child(div().min_w_0().truncate().child(name)),
                 )
                 .when(!archive_view && has_sessions, |header| {
                     header.child(

@@ -80,7 +80,7 @@ impl Workspace {
             );
         }
         let view = view.clone();
-        menu.item(PopupMenuItem::separator()).item(
+        menu.item(
             PopupMenuItem::new("Close Pane")
                 .icon(IconName::Close)
                 .disabled(!can_close)
