@@ -112,6 +112,7 @@ impl MarkdownPlugin for LinkPreview {
             (window.viewport_size().width * 0.6).min(rems(24.).to_pixels(window.rem_size()));
         let trigger = div()
             .id("link-preview")
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .max_w(max_width)
             .tooltip(move |window, cx| {
                 let destination = destination.clone();

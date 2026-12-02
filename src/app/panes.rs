@@ -3,6 +3,10 @@
 use super::*;
 use crate::panes::{Direction, Layout, Node};
 
+mod gesture;
+pub(super) mod keyboard;
+pub(super) use gesture::PaneGesture;
+
 type PaneListener<E> = Box<dyn Fn(&E, &mut Window, &mut App)>;
 
 pub(super) struct PaneState {
@@ -13,12 +17,16 @@ pub(super) struct PaneState {
 }
 
 impl Workspace {
-    pub(super) fn pane_session(&self, id: u64) -> Option<SessionLocation> {
+    fn pane_view(&self, id: u64) -> Option<WorkspaceView> {
         if id == self.pane_id {
-            self.view.displayed_session()
+            Some(self.view)
         } else {
-            self.inactive_panes.get(&id)?.view.displayed_session()
+            Some(self.inactive_panes.get(&id)?.view)
         }
+    }
+
+    pub(super) fn pane_session(&self, id: u64) -> Option<SessionLocation> {
+        self.pane_view(id)?.displayed_session()
     }
 
     pub(super) fn session_pane(&self, session: SessionLocation) -> Option<u64> {
@@ -277,13 +285,7 @@ impl Workspace {
             });
         }
         self.swap_pane(self.pane_layout.focused);
-        if self.view.displayed_session().is_some() {
-            self.conversation
-                .composer
-                .update(cx, |input, cx| input.focus(window, cx));
-        } else {
-            window.focus(&self.workspace_focus, cx);
-        }
+        self.focus_pane_content(window, cx);
     }
 
     pub(super) fn split_pane(
@@ -299,7 +301,7 @@ impl Workspace {
         }
     }
 
-    fn split_pane_at(
+    pub(super) fn split_pane_at(
         &mut self,
         target: u64,
         direction: Direction,
@@ -377,9 +379,100 @@ impl Workspace {
         }
     }
 
+    fn terminal_project(&self, pane_id: u64) -> Option<usize> {
+        match self.pane_view(pane_id)? {
+            WorkspaceView::NewSession {
+                step: PickerStep::Agents { project_index },
+                ..
+            } => Some(project_index),
+            WorkspaceView::NewSession {
+                step: PickerStep::ChangeFolder { session },
+                ..
+            } => Some(session.project_index),
+            view => view.return_to().map(|session| session.project_index),
+        }
+    }
+
+    pub(super) fn can_new_terminal_pane(&self) -> bool {
+        self.can_new_terminal_at(self.pane_id)
+    }
+
+    pub(super) fn can_new_terminal_at(&self, pane_id: u64) -> bool {
+        cfg!(all(
+            feature = "rio-terminal",
+            any(target_os = "linux", target_os = "macos")
+        )) && self
+            .terminal_project(pane_id)
+            .is_none_or(|index| self.projects[index].ssh_host.is_none())
+    }
+
+    pub(super) fn new_terminal_pane(
+        &mut self,
+        direction: Option<Direction>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.can_new_terminal_pane()
+            || direction.is_some_and(|direction| !self.can_split_pane(self.pane_id, direction))
+        {
+            return;
+        }
+        #[cfg(all(
+            feature = "rio-terminal",
+            any(target_os = "linux", target_os = "macos")
+        ))]
+        {
+            let project = match self.terminal_project(self.pane_id) {
+                Some(index) => index,
+                None => match etcetera::home_dir() {
+                    Ok(path) => self.ensure_project(path, None),
+                    Err(error) => {
+                        self.notice = Some(Notice::Error(format!(
+                            "Could not open home folder: {error}"
+                        )));
+                        cx.notify();
+                        return;
+                    }
+                },
+            };
+            if let Some(direction) = direction
+                && !self.split_pane_at(self.pane_id, direction, window, cx)
+            {
+                return;
+            }
+            self.create_terminal_session(project, window, cx);
+        }
+        #[cfg(not(all(
+            feature = "rio-terminal",
+            any(target_os = "linux", target_os = "macos")
+        )))]
+        let _ = (direction, window, cx);
+    }
+
+    pub(super) fn can_close_pane(&self) -> bool {
+        !self.inactive_panes.is_empty() || self.view != WorkspaceView::Empty
+    }
+
+    fn focus_pane_content(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.view {
+            WorkspaceView::NewSession { .. } => self
+                .picker
+                .input
+                .update(cx, |input, cx| input.focus(window, cx)),
+            _ if self.view.displayed_session().is_some() => self.focus_session_input(window, cx),
+            _ => self.pane_focus.focus(window, cx),
+        }
+    }
+
     pub(super) fn close_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let id = self.pane_id;
         if !self.pane_layout.close(id) {
+            if self.can_close_pane() {
+                self.set_pane_view(WorkspaceView::Empty, window, cx);
+                self.focus_pane_content(window, cx);
+                self.persist();
+                cx.notify();
+            }
             return;
         }
         let neighbor = self.pane_layout.focused;
@@ -387,13 +480,7 @@ impl Workspace {
         self.activate_pane(neighbor, cx);
         self.inactive_panes.remove(&id);
         self.pane_bounds.remove(&id);
-        if self.view.displayed_session().is_some() {
-            self.conversation
-                .composer
-                .update(cx, |input, cx| input.focus(window, cx));
-        } else {
-            window.focus(&self.workspace_focus, cx);
-        }
+        self.focus_pane_content(window, cx);
         self.persist();
         cx.notify();
     }

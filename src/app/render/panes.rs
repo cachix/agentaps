@@ -1,6 +1,8 @@
 use super::*;
+use crate::app::panes::PaneGesture;
 use crate::panes::{Direction, Node};
-use gpui_kit::component::menu::PopupMenu;
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
+use gpui_kit::{MouseMoveEvent, MouseUpEvent};
 
 #[derive(Clone)]
 struct PaneResize {
@@ -17,7 +19,7 @@ impl Render for PaneResize {
 
 impl Workspace {
     /// Build pane actions at menu-open time so resize limits reflect the current bounds.
-    pub(super) fn pane_menu_items(
+    pub(in crate::app) fn pane_menu_items(
         menu: PopupMenu,
         pane_id: u64,
         view: &Entity<Self>,
@@ -26,43 +28,102 @@ impl Workspace {
         let workspace = view.read(cx);
         let can_right = workspace.can_split_pane(pane_id, Direction::Right);
         let can_down = workspace.can_split_pane(pane_id, Direction::Down);
-        let can_close = workspace.pane_layout.root.panes().len() > 1;
-        let right = view.clone();
-        let down = view.clone();
-        let close = view.clone();
-        menu.item(
-            PopupMenuItem::new("Split Right")
-                .disabled(!can_right)
+        let can_close = workspace.can_close_pane();
+        let terminal = workspace.can_new_terminal_at(pane_id);
+        let mut menu = menu;
+        for (label, direction, enabled, shell) in [
+            ("Split Right", Some(Direction::Right), can_right, false),
+            ("Split Down", Some(Direction::Down), can_down, false),
+            ("New Terminal", None, terminal, true),
+            (
+                "Split Terminal Right",
+                Some(Direction::Right),
+                terminal && can_right,
+                true,
+            ),
+            (
+                "Split Terminal Down",
+                Some(Direction::Down),
+                terminal && can_down,
+                true,
+            ),
+        ] {
+            if shell
+                && !cfg!(all(
+                    feature = "rio-terminal",
+                    any(target_os = "linux", target_os = "macos")
+                ))
+            {
+                continue;
+            }
+            let view = view.clone();
+            let icon = match direction {
+                Some(Direction::Right) => IconName::PanelRight,
+                Some(Direction::Down) => IconName::PanelBottom,
+                None => IconName::SquareTerminal,
+            };
+            menu = menu.item(
+                PopupMenuItem::new(label)
+                    .icon(icon)
+                    .disabled(!enabled)
+                    .on_click(move |_, window, cx| {
+                        view.update(cx, |this, cx| {
+                            if this.activate_pane(pane_id, cx) {
+                                if shell {
+                                    this.new_terminal_pane(direction, window, cx);
+                                } else if let Some(direction) = direction {
+                                    this.split_pane(direction, window, cx);
+                                }
+                            }
+                        });
+                    }),
+            );
+        }
+        let view = view.clone();
+        menu.item(PopupMenuItem::separator()).item(
+            PopupMenuItem::new("Close Pane")
+                .icon(IconName::Close)
+                .disabled(!can_close)
                 .on_click(move |_, window, cx| {
-                    right.update(cx, |this, cx| {
-                        if this.activate_pane(pane_id, cx) {
-                            this.split_pane(Direction::Right, window, cx);
-                        }
-                    });
-                }),
-        )
-        .item(
-            PopupMenuItem::new("Split Down")
-                .disabled(!can_down)
-                .on_click(move |_, window, cx| {
-                    down.update(cx, |this, cx| {
-                        if this.activate_pane(pane_id, cx) {
-                            this.split_pane(Direction::Down, window, cx);
-                        }
-                    });
-                }),
-        )
-        .when(can_close, |menu| {
-            menu.item(
-                PopupMenuItem::new("Close Pane").on_click(move |_, window, cx| {
-                    close.update(cx, |this, cx| {
+                    view.update(cx, |this, cx| {
                         if this.activate_pane(pane_id, cx) {
                             this.close_pane(window, cx);
                         }
                     });
                 }),
+        )
+    }
+
+    pub(in crate::app) fn pane_close_button(&self, cx: &Context<Self>) -> Button {
+        Button::new(("pane-close", self.pane_id))
+            .compact()
+            .ghost()
+            .icon(IconName::Close)
+            .accessibility_label("Close pane")
+            .tooltip("Close pane")
+            .disabled(!self.can_close_pane())
+            .on_click(self.pane_listener(cx, |this, _, window, cx| this.close_pane(window, cx)))
+    }
+
+    pub(in crate::app) fn pane_controls(&self, cx: &Context<Self>) -> Div {
+        let id = self.pane_id;
+        let view = cx.entity();
+        div()
+            .flex()
+            .items_center()
+            .flex_shrink_0()
+            .child(
+                Button::new(("pane-menu", id))
+                    .ghost()
+                    .compact()
+                    .icon(IconName::Ellipsis)
+                    .accessibility_label("Pane actions")
+                    .tooltip("Pane actions")
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+                        Self::pane_menu_items(menu, id, &view, cx)
+                    }),
             )
-        })
+            .child(self.pane_close_button(cx))
     }
 
     fn render_pane_tree(
@@ -138,31 +199,28 @@ impl Workspace {
                                     ),
                             )
                         };
-                        let needs_menu = matches!(this.view, WorkspaceView::Empty);
+                        let has_header = this.view.displayed_session().is_some();
+                        let menu = div().id(("pane-context", id)).absolute().inset_0();
                         let view = cx.entity().clone();
                         div()
                             .size_full()
                             .relative()
                             .flex()
                             .flex_col()
-                            .child(chat)
-                            .when(needs_menu, |pane| {
+                            .child(menu.context_menu(move |menu, _, cx| {
+                                Self::pane_menu_items(menu, id, &view, cx)
+                            }))
+                            .when(!has_header, |pane| {
                                 pane.child(
-                                    div().absolute().top(px(8.)).right(px(8.)).child(
-                                        Button::new(("pane-menu", id))
-                                            .ghost()
-                                            .compact()
-                                            .icon(IconName::Ellipsis)
-                                            .tooltip("Pane")
-                                            .dropdown_menu_with_anchor(
-                                                Anchor::TopRight,
-                                                move |menu, _, cx| {
-                                                    Self::pane_menu_items(menu, id, &view, cx)
-                                                },
-                                            ),
-                                    ),
+                                    div()
+                                        .flex()
+                                        .justify_end()
+                                        .px_2()
+                                        .py_1()
+                                        .child(this.pane_controls(cx)),
                                 )
                             })
+                            .child(chat)
                     })
                     .unwrap();
                 div()
@@ -173,9 +231,6 @@ impl Workspace {
                     .flex_shrink_0()
                     .relative()
                     .overflow_hidden()
-                    .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
-                        this.activate_pane(id, cx);
-                    }))
                     .child(
                         gpui_kit::canvas(
                             move |rect, _, _| {
@@ -187,6 +242,14 @@ impl Workspace {
                         .size_full(),
                     )
                     .child(content)
+                    .child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .capture_any_mouse_down(cx.listener(move |this, event, window, cx| {
+                                this.begin_pane_gesture(id, event, window, cx)
+                            })),
+                    )
                     .when(
                         id == self.pane_layout.focused && !self.inactive_panes.is_empty(),
                         |pane| {
@@ -319,7 +382,10 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> gpui_kit::AnyElement {
         self.reconcile_panes();
-        let layout = self.pane_layout.root.clone();
+        let mut layout = self.pane_layout.root.clone();
+        if let Some(gesture) = &self.pane_gesture {
+            gesture.apply_resize(&mut layout);
+        }
         let minimum = layout.minimum_size();
         let viewport = window.viewport_size();
         let measured = self.pane_area_bounds.get().size;
@@ -333,11 +399,52 @@ impl Workspace {
         } else {
             f32::from(viewport.height)
         };
-        let width = (available_width * if self.diff.visible { 0.5 } else { 1. }).max(minimum.0);
+        let available_width = available_width * if self.diff.visible { 0.5 } else { 1. };
+        let width = available_width.max(minimum.0);
         let height = available_height.max(minimum.1);
         let area_bounds = self.pane_area_bounds.clone();
         let view = cx.entity().downgrade();
         let tree = self.render_pane_tree(&layout, width, height, window, cx);
+        let guide = match &self.pane_gesture {
+            Some(PaneGesture::Move {
+                source,
+                landing: Some((target, landing)),
+            }) => layout
+                .moved(*source, *target, *landing, self.next_pane_id)
+                .and_then(|tree| {
+                    let min = tree.minimum_size();
+                    let w = available_width.max(min.0);
+                    let h = available_height.max(min.1);
+                    let (x, y, width, height) = tree.rect(*source, w, h)?;
+                    let offset = self.pane_scroll.offset();
+                    let viewport = self.pane_scroll.bounds().size;
+                    let dx = (viewport.width - px(w)).min(px(0.)).max(offset.x) - offset.x;
+                    let dy = (viewport.height - px(h)).min(px(0.)).max(offset.y) - offset.y;
+                    Some((x + f32::from(dx), y + f32::from(dy), width, height))
+                }),
+            _ => None,
+        };
+        let tree = div()
+            .relative()
+            .w(px(width))
+            .h(px(height))
+            .child(tree)
+            .when_some(guide, |tree, (x, y, w, h)| {
+                let accent = theme::palette(cx).color(ACCENT);
+                tree.child(
+                    div()
+                        .debug_selector(|| "pane-landing-guide".into())
+                        .absolute()
+                        .left(px(x))
+                        .top(px(y))
+                        .w(px(w))
+                        .h(px(h))
+                        .border_2()
+                        .border_color(accent)
+                        .bg(accent.opacity(0.18)),
+                )
+            });
+        let pointer = cx.entity().downgrade();
         let mut content = div()
             .id("pane-area")
             .relative()
@@ -349,7 +456,22 @@ impl Workspace {
                             view.update(cx, |_, cx| cx.notify()).ok();
                         }
                     },
-                    |_, _, _, _| {},
+                    move |_, _, window, _| {
+                        let moving = pointer.clone();
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                            if phase.capture() {
+                                let _ =
+                                    moving.update(cx, |this, cx| this.move_pane_pointer(event, cx));
+                            }
+                        });
+                        let dropping = pointer.clone();
+                        window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                            if phase.capture() {
+                                let _ = dropping
+                                    .update(cx, |this, cx| this.finish_pane_gesture(event, cx));
+                            }
+                        });
+                    },
                 )
                 .absolute()
                 .size_full(),
@@ -362,6 +484,7 @@ impl Workspace {
             .child(
                 div()
                     .id("pane-layout-scroll")
+                    .track_scroll(&self.pane_scroll)
                     .flex_1()
                     .min_w(px(0.))
                     .h_full()
@@ -387,48 +510,39 @@ impl Workspace {
             content = content.child(diff);
         }
         content
+            .when_some(self.pane_gesture.as_ref(), |content, gesture| {
+                content.child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .occlude()
+                        .cursor(gesture.cursor()),
+                )
+            })
+            .on_modifiers_changed(cx.listener(
+                |this, event: &gpui_kit::ModifiersChangedEvent, _, cx| {
+                    if !event.modifiers.alt {
+                        this.cancel_pane_gesture(cx);
+                    }
+                },
+            ))
             .on_drag_move(
                 cx.listener(|this, event: &DragMoveEvent<PaneResize>, _, cx| {
                     let drag = event.drag(cx);
                     let bounds = drag.bounds.get();
-                    let Some(node @ Node::Split { .. }) =
-                        this.pane_layout.root.find_mut(drag.split_id)
-                    else {
-                        return;
+                    let (position, size) = match drag.direction {
+                        Direction::Right => {
+                            (event.event.position.x - bounds.origin.x, bounds.size.width)
+                        }
+                        Direction::Down => {
+                            (event.event.position.y - bounds.origin.y, bounds.size.height)
+                        }
                     };
-                    let Node::Split {
-                        direction,
-                        ratio,
-                        first,
-                        second,
-                        ..
-                    } = node
-                    else {
-                        return;
-                    };
-                    if *direction != drag.direction {
-                        return;
-                    }
-                    let a = first.minimum_size();
-                    let b = second.minimum_size();
-                    let (position, total, min_a, min_b) = match direction {
-                        Direction::Right => (
-                            f32::from(event.event.position.x - bounds.origin.x),
-                            f32::from(bounds.size.width) - crate::panes::DIVIDER,
-                            a.0,
-                            b.0,
-                        ),
-                        Direction::Down => (
-                            f32::from(event.event.position.y - bounds.origin.y),
-                            f32::from(bounds.size.height) - crate::panes::DIVIDER,
-                            a.1,
-                            b.1,
-                        ),
-                    };
-                    if total < min_a + min_b {
-                        return;
-                    }
-                    *ratio = position.clamp(min_a, total - min_b) / total;
+                    this.pane_layout.root.resize(
+                        drag.split_id,
+                        position.into(),
+                        f32::from(size) - crate::panes::DIVIDER,
+                    );
                     this.persistence.dirty = true;
                     cx.notify();
                 }),

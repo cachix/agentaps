@@ -494,6 +494,8 @@ struct Workspace {
     workspace_focus: gpui_kit::FocusHandle,
     pane_focus: gpui_kit::FocusHandle,
     pane_area_bounds: std::rc::Rc<std::cell::Cell<Bounds<gpui_kit::Pixels>>>,
+    pane_scroll: gpui_kit::ScrollHandle,
+    pane_gesture: Option<panes::PaneGesture>,
     pane_layout: crate::panes::Layout,
     pane_id: u64,
     next_pane_id: u64,
@@ -783,13 +785,17 @@ impl Workspace {
                 .viewer
                 .update(cx, |state, cx| state.set_files([], cx));
         }
-        if self.conversation.file_search_project != project_index {
-            self.conversation.file_search_project = project_index;
+        let file_search_project = view.displayed_session().and_then(|session| {
+            let project = &self.projects[session.project_index];
+            (!project.agents[session.agent_index].config.terminal).then_some(session.project_index)
+        });
+        if self.conversation.file_search_project != file_search_project {
+            self.conversation.file_search_project = file_search_project;
             self.conversation.file_scan_generation += 1;
             let generation = self.conversation.file_scan_generation;
             self.conversation.file_selection = 0;
             self.conversation.file_dismissed = false;
-            self.conversation.file_search = project_index.map(|index| {
+            self.conversation.file_search = file_search_project.map(|index| {
                 let project = &self.projects[index];
                 let search = FileSearch::new();
                 let injector = search.injector();
@@ -1031,6 +1037,8 @@ impl Workspace {
             workspace_focus: cx.focus_handle(),
             pane_focus: cx.focus_handle(),
             pane_area_bounds: Default::default(),
+            pane_scroll: Default::default(),
+            pane_gesture: None,
             pane_layout: crate::panes::Layout::default(),
             pane_id: 1,
             next_pane_id: 2,
@@ -1161,13 +1169,24 @@ impl Workspace {
         this._subscriptions
             .push(cx.observe(&this.diff.viewer, |_, _, cx| cx.notify()));
         this.sync_composer_send_key(cx);
+        this._subscriptions
+            .push(cx.observe_window_activation(window, |this, window, cx| {
+                if !window.is_window_active() {
+                    this.cancel_pane_gesture(cx);
+                }
+            }));
         let shortcut_workspace = cx.entity().downgrade();
         let shortcut_window = window.window_handle();
         this._subscriptions
             .push(cx.intercept_keystrokes(move |event, window, cx| {
                 if window.window_handle() == shortcut_window {
-                    let _ = shortcut_workspace
-                        .update(cx, |this, cx| this.intercept_shortcut(event, window, cx));
+                    let _ = shortcut_workspace.update(cx, |this, cx| {
+                        if event.keystroke.key == "escape" && this.cancel_pane_gesture(cx) {
+                            cx.stop_propagation();
+                        } else {
+                            this.intercept_shortcut(event, window, cx);
+                        }
+                    });
                 }
             }));
         let picker_input = this.picker.input.clone();
@@ -1662,7 +1681,21 @@ impl Workspace {
                 return;
             }
         };
-        let project_index = if let Some(index) = self
+        let project_index = self.ensure_project(path, ssh_host);
+        self.notice = None;
+        if let WorkspaceView::NewSession {
+            step: PickerStep::ChangeFolder { session },
+            ..
+        } = self.view
+        {
+            self.move_session_to_project(session, project_index, window, cx);
+        } else {
+            self.open_picker(PickerStep::Agents { project_index }, window, cx);
+        }
+    }
+
+    fn ensure_project(&mut self, path: PathBuf, ssh_host: Option<String>) -> usize {
+        if let Some(index) = self
             .projects
             .iter()
             .position(|project| project.path == path && project.ssh_host == ssh_host)
@@ -1682,16 +1715,6 @@ impl Workspace {
             });
             self.persist();
             self.projects.len() - 1
-        };
-        self.notice = None;
-        if let WorkspaceView::NewSession {
-            step: PickerStep::ChangeFolder { session },
-            ..
-        } = self.view
-        {
-            self.move_session_to_project(session, project_index, window, cx);
-        } else {
-            self.open_picker(PickerStep::Agents { project_index }, window, cx);
         }
     }
 

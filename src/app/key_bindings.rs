@@ -1,8 +1,10 @@
 use super::*;
+use crate::panes::PaneSide;
 use gpui_kit::{KeybindingKeystroke, Keystroke, KeystrokeEvent};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Shortcut {
+    FocusPane(PaneSide),
     QuickOpen,
     ToggleTerminal,
     NewSession,
@@ -38,7 +40,11 @@ pub(super) enum Shortcut {
 }
 
 impl Shortcut {
-    pub(super) const ALL: [Self; 32] = [
+    pub(super) const ALL: [Self; 36] = [
+        Self::FocusPane(PaneSide::Left),
+        Self::FocusPane(PaneSide::Down),
+        Self::FocusPane(PaneSide::Up),
+        Self::FocusPane(PaneSide::Right),
         Self::QuickOpen,
         Self::ToggleTerminal,
         Self::NewSession,
@@ -75,6 +81,10 @@ impl Shortcut {
 
     pub(super) fn id(self) -> &'static str {
         match self {
+            Self::FocusPane(PaneSide::Left) => "focus_pane_left",
+            Self::FocusPane(PaneSide::Down) => "focus_pane_down",
+            Self::FocusPane(PaneSide::Up) => "focus_pane_up",
+            Self::FocusPane(PaneSide::Right) => "focus_pane_right",
             Self::QuickOpen => "quick_open",
             Self::ToggleTerminal => "toggle_terminal",
             Self::NewSession => "new_session",
@@ -113,6 +123,10 @@ impl Shortcut {
 
     pub(super) fn label(self) -> &'static str {
         match self {
+            Self::FocusPane(PaneSide::Left) => "Focus pane left",
+            Self::FocusPane(PaneSide::Down) => "Focus pane down",
+            Self::FocusPane(PaneSide::Up) => "Focus pane up",
+            Self::FocusPane(PaneSide::Right) => "Focus pane right",
             Self::QuickOpen => "New session in folder",
             Self::ToggleTerminal => "Show or hide the session terminal",
             Self::NewSession => "New session",
@@ -204,6 +218,18 @@ impl Shortcut {
         }
     }
 
+    fn accepts_binding(self, key: &Keystroke) -> bool {
+        !matches!(self, Self::FocusPane(_))
+            || key.modifiers.control
+            || key.modifiers.platform
+            || key.modifiers.alt
+            || key
+                .key
+                .strip_prefix('f')
+                .and_then(|number| number.parse::<u8>().ok())
+                .is_some_and(|n| (1..=35).contains(&n))
+    }
+
     fn overlaps(self, other: Self) -> bool {
         self.global()
             || other.global()
@@ -227,6 +253,10 @@ impl Shortcut {
                 .collect();
         }
         let keys = match self {
+            Self::FocusPane(PaneSide::Left) => vec!["alt-left", "alt-h"],
+            Self::FocusPane(PaneSide::Down) => vec!["alt-down", "alt-j"],
+            Self::FocusPane(PaneSide::Up) => vec!["alt-up", "alt-k"],
+            Self::FocusPane(PaneSide::Right) => vec!["alt-right", "alt-l"],
             Self::ToggleTerminal => vec!["ctrl-t"],
             Self::Send => vec![match send_key {
                 SendKey::Enter => "enter",
@@ -253,6 +283,18 @@ impl Shortcut {
         bindings: &BTreeMap<String, String>,
         send_key: SendKey,
     ) -> Vec<Keystroke> {
+        if matches!(self, Self::FocusPane(_)) {
+            return self
+                .defaults(send_key)
+                .into_iter()
+                .filter(|binding| {
+                    !bindings.iter().any(|(id, value)| {
+                        id != self.id()
+                            && Keystroke::parse(value).is_ok_and(|key| matches(&key, binding))
+                    })
+                })
+                .collect();
+        }
         if self == Self::Newline
             && let Some(send) = bindings
                 .get(Self::Send.id())
@@ -307,10 +349,11 @@ pub(super) fn validated(
     let mut bindings: BTreeMap<_, _> = saved
         .into_iter()
         .filter(|(id, key)| {
-            Shortcut::ALL
-                .iter()
-                .any(|shortcut| shortcut.id() == id && shortcut.available())
-                && Keystroke::parse(key).is_ok()
+            Shortcut::ALL.iter().any(|shortcut| {
+                shortcut.id() == id
+                    && shortcut.available()
+                    && Keystroke::parse(key).is_ok_and(|key| shortcut.accepts_binding(&key))
+            })
         })
         .collect();
     loop {
@@ -334,9 +377,11 @@ impl Workspace {
     }
 
     pub(super) fn shortcut_label(&self, shortcut: Shortcut) -> String {
-        shortcut
-            .keys(&self.key_bindings, self.send_key)
-            .iter()
+        let keys = shortcut.keys(&self.key_bindings, self.send_key);
+        if keys.is_empty() {
+            return "Unassigned".into();
+        }
+        keys.iter()
             .map(ToString::to_string)
             .collect::<Vec<_>>()
             .join(" / ")
@@ -396,7 +441,10 @@ impl Workspace {
             } else {
                 let mut proposed = self.key_bindings.clone();
                 proposed.insert(shortcut.id().into(), key.unparse());
-                if let Some(other) = conflict(shortcut, key, &proposed, self.send_key) {
+                if !shortcut.accepts_binding(key) {
+                    self.settings.as_mut().unwrap().binding_error =
+                        Some("Use a modifier or a function key.".into());
+                } else if let Some(other) = conflict(shortcut, key, &proposed, self.send_key) {
                     self.settings.as_mut().unwrap().binding_error = Some(format!(
                         "Already used for {}. Press another key combination.",
                         other.label()
@@ -452,7 +500,9 @@ impl Workspace {
             if !shortcut.global() && self.terminal_focused(window, cx) {
                 continue;
             }
-            if !self.shortcut_customized(shortcut) && shortcut != Shortcut::ToggleTerminal {
+            if !self.shortcut_customized(shortcut)
+                && !matches!(shortcut, Shortcut::ToggleTerminal | Shortcut::FocusPane(_))
+            {
                 continue;
             }
             let applicable = shortcut.global()
@@ -471,6 +521,17 @@ impl Workspace {
                 .iter()
                 .any(|binding| matches(&event.keystroke, binding))
             {
+                if let Shortcut::FocusPane(side) = shortcut {
+                    if event.input_preference != gpui_kit::InputPreference::CharacterInput
+                        && (self.pane_focus.contains_focused(window, cx)
+                            || self.workspace_focus.is_focused(window))
+                        && self.focus_neighboring_pane(side, window, cx)
+                    {
+                        cx.stop_propagation();
+                        return;
+                    }
+                    continue;
+                }
                 cx.stop_propagation();
                 match shortcut {
                     Shortcut::ToggleTerminal => {
@@ -533,7 +594,8 @@ impl Workspace {
             }
             // Retire global defaults and newline aliases after rebinding. Input navigation
             // defaults still move the caret, but no longer trigger workspace actions.
-            if (shortcut.global() || shortcut == Shortcut::Newline)
+            if !matches!(shortcut, Shortcut::FocusPane(_))
+                && (shortcut.global() || shortcut == Shortcut::Newline)
                 && shortcut
                     .default_keys(&self.key_bindings, self.send_key)
                     .iter()
@@ -583,6 +645,18 @@ mod tests {
             Shortcut::Newline.keys(&proposed, SendKey::Enter)[0].key,
             "enter"
         );
+    }
+
+    #[test]
+    fn pane_navigation_preserves_custom_bindings_and_plain_typing() {
+        let saved = BTreeMap::from([("complete".into(), "alt-h".into())]);
+        assert_eq!(validated(saved.clone(), SendKey::Enter), saved);
+        assert_eq!(
+            Shortcut::FocusPane(PaneSide::Left).keys(&saved, SendKey::Enter),
+            [Keystroke::parse("alt-left").unwrap()]
+        );
+        let saved = BTreeMap::from([("focus_pane_left".into(), "h".into())]);
+        assert!(validated(saved, SendKey::Enter).is_empty());
     }
 
     #[test]

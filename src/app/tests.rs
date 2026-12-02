@@ -629,7 +629,14 @@ fn zoom_shortcuts_and_menu_actions_change_the_font_scale(cx: &mut gpui_kit::Test
     verify_archiving_releases_and_reconnects_agents(&restored, temp.path(), cx);
     verify_project_archiving(&restored, cx);
     verify_pane_resize_grab_areas(&restored, cx);
+    verify_pane_gestures(&restored, cx);
     verify_diff_review(&restored, temp.path(), cx);
+    #[cfg(all(
+        feature = "rio-terminal",
+        any(target_os = "linux", target_os = "macos")
+    ))]
+    verify_terminal_pane_menu(&restored, temp.path(), cx);
+    verify_pane_link_menu(&restored, cx);
     // SAFETY: restore the process environment modified for this test.
     unsafe {
         if let Some(original) = original_config_home {
@@ -3053,4 +3060,283 @@ fn verify_pane_resize_grab_areas(
         }
     }
     cx.simulate_resize(original_size);
+}
+
+fn verify_pane_gestures(workspace: &Entity<Workspace>, cx: &mut gpui_kit::VisualTestContext) {
+    use crate::panes::{Direction, Node};
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{Modifiers, point};
+
+    let original_size = cx.update(|window, _| window.viewport_size());
+    cx.simulate_resize(size(px(1500.), px(1000.)));
+    let draw = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|window, cx| {
+            window.draw(cx).clear(cx);
+        })
+    };
+    draw(cx);
+    draw(cx);
+    let (left, right) = cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            let left = this.pane_id;
+            this.split_pane(Direction::Right, window, cx);
+            assert_ne!(left, this.pane_id);
+            (left, this.pane_id)
+        })
+    });
+    draw(cx);
+    verify_pane_keyboard(workspace, left, right, cx);
+    cx.simulate_resize(size(px(550.), px(950.)));
+    draw(cx);
+    draw(cx);
+    cx.update(|_, cx| {
+        workspace
+            .read(cx)
+            .pane_scroll
+            .set_offset(point(px(-130.), px(0.)))
+    });
+    draw(cx);
+    let viewport = cx.update(|_, cx| {
+        let scroll = &workspace.read(cx).pane_scroll;
+        assert!(scroll.offset().x < px(0.));
+        scroll.bounds()
+    });
+    let rect = |id, cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|_, cx| workspace.read(cx).pane_bounds[&id].get())
+    };
+    let l = rect(left, cx);
+    let r = rect(right, cx);
+    let drop = point(
+        l.center().x.max(viewport.left() + px(10.)),
+        l.bottom() - px(12.),
+    );
+    let alt = Modifiers::alt();
+    let from = point(r.center().x.min(viewport.right() - px(10.)), r.center().y);
+    cx.simulate_mouse_down(from, MouseButton::Left, alt);
+    cx.simulate_mouse_move(drop, MouseButton::Left, alt);
+    draw(cx);
+    let preview = cx
+        .debug_bounds("pane-landing-guide")
+        .expect("edge landing guide");
+    cx.simulate_mouse_up(drop, MouseButton::Left, alt);
+    draw(cx);
+    assert_eq!(rect(right, cx), preview);
+    cx.update(|_, cx| {
+        let this = workspace.read(cx);
+        assert_eq!(this.pane_layout.focused, right);
+        assert!(matches!(this.view, WorkspaceView::NewSession { .. }));
+        assert!(matches!(
+            this.pane_layout.root,
+            Node::Split {
+                direction: Direction::Down,
+                ..
+            }
+        ));
+    });
+    let from = preview.center();
+    let to = from - point(px(0.), px(57.));
+    cx.simulate_mouse_down(from, MouseButton::Right, alt);
+    cx.simulate_mouse_move(to, MouseButton::Right, alt);
+    draw(cx);
+    assert!((rect(right, cx).top() - preview.top() + px(57.)).abs() < px(1.));
+    cx.simulate_keystrokes("escape");
+    cx.simulate_mouse_up(to, MouseButton::Right, alt);
+    draw(cx);
+    assert_eq!(rect(right, cx), preview);
+    cx.simulate_mouse_down(from, MouseButton::Right, alt);
+    cx.simulate_mouse_move(to, MouseButton::Right, alt);
+    cx.simulate_mouse_up(to, MouseButton::Right, alt);
+    draw(cx);
+    assert!(rect(right, cx).top() < preview.top() - px(55.));
+    let empty = rect(left, cx);
+    let background = empty.origin + point(px(24.), px(55.));
+    cx.simulate_mouse_down(background, MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(background, MouseButton::Right, Default::default());
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(window.find("popup-menu").focused(), Some(true));
+        assert_eq!(workspace.read(cx).pane_id, left);
+    });
+    cx.simulate_keystrokes("escape");
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.activate_pane(right, cx);
+            this.close_pane(window, cx);
+        })
+    });
+    cx.simulate_resize(original_size);
+}
+
+#[cfg(all(
+    feature = "rio-terminal",
+    any(target_os = "linux", target_os = "macos")
+))]
+fn verify_terminal_pane_menu(
+    workspace: &Entity<Workspace>,
+    path: &Path,
+    cx: &mut gpui_kit::VisualTestContext,
+) {
+    use gpui_kit::test::TestWindowExt as _;
+    cx.simulate_resize(size(px(1600.), px(1000.)));
+    let original = cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.diff.visible = false;
+            let project_index = this.ensure_project(path.to_owned(), None);
+            this.open_picker(PickerStep::Agents { project_index }, window, cx);
+            this.pane_id
+        })
+    });
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click(("pane-menu", original), cx);
+    });
+    cx.run_until_parked();
+    let split = cx.update(|window, cx| {
+        window.render_frame(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|element| element.label() == Some("Split Terminal Right") && element.visible())
+            .expect("terminal split action")
+            .bounds()
+            .center()
+    });
+    cx.simulate_mouse_down(split, MouseButton::Left, Default::default());
+    cx.simulate_mouse_up(split, MouseButton::Left, Default::default());
+    cx.run_until_parked();
+    let (pane, id, session) = cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            let session = this.view.displayed_session().expect("terminal session");
+            assert_eq!(this.projects[session.project_index].path, path);
+            let config = &this.projects[session.project_index].agents[session.agent_index].config;
+            assert!(config.terminal);
+            assert_ne!(this.pane_id, original);
+            assert!(this.terminal_focused(window, cx));
+            (this.pane_id, config.id, session)
+        })
+    });
+    cx.simulate_keystrokes("alt-left");
+    assert_eq!(cx.update(|_, cx| workspace.read(cx).pane_id), original);
+    cx.simulate_keystrokes("alt-right");
+    cx.update(|window, cx| {
+        let this = workspace.read(cx);
+        assert_eq!(this.pane_layout.root.panes()[1].0, pane);
+        assert_eq!(this.view.displayed_session(), Some(session));
+        assert!(this.terminal_focused(window, cx));
+    });
+    cx.update(|window, cx| window.click(("pane-close", pane), cx));
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            assert_eq!(this.pane_id, original);
+            assert!(this.terminals.contains_key(&id));
+            assert_eq!(this.session_location(id), Some(session));
+            this.show_session(session, window, cx);
+            assert!(this.terminal_focused(window, cx));
+            this.set_archived(session.project_index, session.agent_index, true, window, cx);
+            assert!(!this.terminals.contains_key(&id));
+        })
+    });
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.split_pane(crate::panes::Direction::Right, window, cx)
+        });
+        window.render_frame(cx);
+        window.click("picker-new-terminal", cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let this = workspace.read(cx);
+        assert_eq!(this.pane_layout.root.panes().len(), 2);
+        let shell = this.view.displayed_session().unwrap();
+        assert!(
+            this.projects[shell.project_index].agents[shell.agent_index]
+                .config
+                .terminal
+        );
+        assert!(this.terminal_focused(window, cx));
+    });
+}
+
+fn verify_pane_link_menu(workspace: &Entity<Workspace>, cx: &mut gpui_kit::VisualTestContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    const DESTINATION: &str = "https://example.org/project";
+    cx.update(|window, cx| {
+        window.replace_root(cx, |window, cx| {
+            gpui_kit::base::Root::new(workspace.clone(), window, cx)
+        });
+        workspace.update(cx, |this, cx| {
+            this.diff.visible = false;
+            let session = SessionLocation {
+                project_index: 0,
+                agent_index: 0,
+            };
+            this.show_session(session, window, cx);
+            this.projects[session.project_index].agents[session.agent_index]
+                .controller
+                .log(Role::Agent, format!("[Project website]({DESTINATION})"));
+            cx.notify();
+        })
+    });
+    cx.run_until_parked();
+    let link = cx.update(|window, cx| {
+        window.render_frame(cx);
+        gpui_kit::base::test_support::snapshots(window)
+            .iter()
+            .find(|item| item.visible() && item.label() == Some("Project website"))
+            .expect("link inside the pane")
+            .bounds()
+            .center()
+    });
+    cx.simulate_mouse_down(link, MouseButton::Right, Default::default());
+    cx.simulate_mouse_up(link, MouseButton::Right, Default::default());
+    cx.run_until_parked();
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(DESTINATION)
+    );
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(window.try_find("popup-menu").is_none());
+    });
+}
+
+fn verify_pane_keyboard(
+    workspace: &Entity<Workspace>,
+    left: u64,
+    right: u64,
+    cx: &mut gpui_kit::VisualTestContext,
+) {
+    let focused = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|_, cx| workspace.read(cx).pane_layout.focused)
+    };
+    let picker = cx.update(|_, cx| workspace.read(cx).picker.input.clone());
+    cx.simulate_input("my project");
+    cx.simulate_keystrokes("shift-left");
+    assert_eq!(cx.update(|_, cx| picker.read(cx).selected_range()), 9..10);
+    cx.simulate_keystrokes("alt-h");
+    assert_eq!(focused(cx), left);
+    cx.simulate_keystrokes("alt-right");
+    assert_eq!(focused(cx), right);
+    assert!(cx.update(|window, cx| picker.read(cx).focus_handle(cx).is_focused(window)));
+    assert_eq!(
+        cx.update(|_, cx| picker.read(cx).value().to_string()),
+        "my project"
+    );
+    cx.simulate_keystrokes("ctrl-space h");
+    assert_eq!(focused(cx), right);
+    let shortcut = Shortcut::FocusPane(crate::panes::PaneSide::Left);
+    cx.update(|_, cx| {
+        workspace.update(cx, |this, _| {
+            this.key_bindings.insert(shortcut.id().into(), "f8".into())
+        })
+    });
+    cx.simulate_keystrokes("alt-left");
+    assert_eq!(focused(cx), right);
+    cx.simulate_keystrokes("f8");
+    assert_eq!(focused(cx), left);
+    cx.simulate_keystrokes("alt-l");
+    assert_eq!(focused(cx), right);
+    cx.update(|_, cx| workspace.update(cx, |this, _| this.key_bindings.remove(shortcut.id())));
 }

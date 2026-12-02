@@ -12,6 +12,49 @@ pub(crate) enum Direction {
     Down,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum PaneSide {
+    Left,
+    Right,
+    Up,
+    Down,
+}
+
+impl PaneSide {
+    fn axis(self) -> Direction {
+        match self {
+            Self::Left | Self::Right => Direction::Right,
+            Self::Up | Self::Down => Direction::Down,
+        }
+    }
+}
+
+type Rect = (f32, f32, f32, f32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Landing {
+    Swap,
+    Side { direction: Direction, before: bool },
+}
+
+impl Landing {
+    pub(crate) fn at(x: f32, y: f32) -> Self {
+        if (x - 0.5).abs() < 0.25 && (y - 0.5).abs() < 0.25 {
+            return Self::Swap;
+        }
+        let (_, direction, before) = [
+            (x, Direction::Right, true),
+            (1. - x, Direction::Right, false),
+            (y, Direction::Down, true),
+            (1. - y, Direction::Down, false),
+        ]
+        .into_iter()
+        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .unwrap();
+        Self::Side { direction, before }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Node {
@@ -57,10 +100,7 @@ impl Node {
     }
 
     pub(crate) fn find_mut(&mut self, target: u64) -> Option<&mut Self> {
-        let id = match self {
-            Self::Pane { id, .. } | Self::Split { id, .. } => *id,
-        };
-        if id == target {
+        if self.id() == target {
             return Some(self);
         }
         match self {
@@ -110,6 +150,169 @@ impl Node {
         let total = total.max(min_a + min_b);
         let first = (total * ratio).clamp(min_a, total - min_b);
         Some((first, total - first))
+    }
+
+    pub(crate) fn moved(
+        &self,
+        source: u64,
+        target: u64,
+        landing: Landing,
+        split_id: u64,
+    ) -> Option<Self> {
+        if source == target {
+            return None;
+        }
+        let mut tree = self.clone();
+        let source_node = tree.find_mut(source)?.clone();
+        let target_node = tree.find_mut(target)?.clone();
+        if !matches!(source_node, Self::Pane { .. }) || !matches!(target_node, Self::Pane { .. }) {
+            return None;
+        }
+        match landing {
+            Landing::Swap => {
+                fn swap(node: &mut Node, a: &Node, b: &Node) {
+                    match node {
+                        Node::Pane { .. } if node == a => *node = b.clone(),
+                        Node::Pane { .. } if node == b => *node = a.clone(),
+                        Node::Split { first, second, .. } => {
+                            swap(first, a, b);
+                            swap(second, a, b);
+                        }
+                        Node::Pane { .. } => {}
+                    }
+                }
+                swap(&mut tree, &source_node, &target_node);
+            }
+            Landing::Side { direction, before } => {
+                tree.remove(source)?;
+                let (first, second) = if before {
+                    (source_node, target_node)
+                } else {
+                    (target_node, source_node)
+                };
+                *tree.find_mut(target)? = Self::Split {
+                    id: split_id,
+                    direction,
+                    ratio: 0.5,
+                    first: Box::new(first),
+                    second: Box::new(second),
+                };
+            }
+        }
+        Some(tree)
+    }
+
+    pub(crate) fn id(&self) -> u64 {
+        match self {
+            Self::Pane { id, .. } | Self::Split { id, .. } => *id,
+        }
+    }
+
+    fn visit_rects(&self, rect: Rect, visit: &mut impl FnMut(&Self, Rect)) {
+        visit(self, rect);
+        if let Self::Split {
+            direction,
+            first,
+            second,
+            ..
+        } = self
+        {
+            let (x, y, w, h) = rect;
+            let (a, b) = self.sizes(w, h).unwrap();
+            match direction {
+                Direction::Right => {
+                    first.visit_rects((x, y, a, h), visit);
+                    second.visit_rects((x + a + DIVIDER, y, b, h), visit);
+                }
+                Direction::Down => {
+                    first.visit_rects((x, y, w, a), visit);
+                    second.visit_rects((x, y + a + DIVIDER, w, b), visit);
+                }
+            }
+        }
+    }
+
+    pub(crate) fn rect(&self, target: u64, width: f32, height: f32) -> Option<Rect> {
+        let mut found = None;
+        self.visit_rects((0., 0., width, height), &mut |node, rect| {
+            if node.id() == target {
+                found = Some(rect);
+            }
+        });
+        found
+    }
+
+    pub(crate) fn neighbor(
+        &self,
+        pane: u64,
+        side: PaneSide,
+        width: f32,
+        height: f32,
+    ) -> Option<u64> {
+        let (x, y, w, h) = self.rect(pane, width, height)?;
+        let mut neighbor = None;
+        let mut best = 0.;
+        self.visit_rects((0., 0., width, height), &mut |node, (xx, yy, ww, hh)| {
+            let Self::Pane { id, .. } = node else { return };
+            let gap = match side {
+                PaneSide::Left => x - (xx + ww),
+                PaneSide::Right => xx - (x + w),
+                PaneSide::Up => y - (yy + hh),
+                PaneSide::Down => yy - (y + h),
+            };
+            let overlap = match side.axis() {
+                Direction::Right => (y + h).min(yy + hh) - y.max(yy),
+                Direction::Down => (x + w).min(xx + ww) - x.max(xx),
+            };
+            if (gap - DIVIDER).abs() < 0.01 && overlap > best {
+                neighbor = Some(*id);
+                best = overlap;
+            }
+        });
+        neighbor
+    }
+
+    pub(crate) fn bordering_splits(&self, pane: u64) -> Option<[Option<u64>; 4]> {
+        fn visit(node: &Node, pane: u64, mut edges: [Option<u64>; 4]) -> Option<[Option<u64>; 4]> {
+            match node {
+                Node::Pane { id, .. } => (*id == pane).then_some(edges),
+                Node::Split {
+                    id,
+                    direction,
+                    first,
+                    second,
+                    ..
+                } => {
+                    let start = if *direction == Direction::Right { 0 } else { 2 };
+                    let mut first_edges = edges;
+                    first_edges[start + 1] = Some(*id);
+                    edges[start] = Some(*id);
+                    visit(first, pane, first_edges).or_else(|| visit(second, pane, edges))
+                }
+            }
+        }
+        visit(self, pane, [None; 4])
+    }
+
+    pub(crate) fn resize(&mut self, split: u64, position: f32, total: f32) {
+        let Some(Self::Split {
+            ratio,
+            direction,
+            first,
+            second,
+            ..
+        }) = self.find_mut(split)
+        else {
+            return;
+        };
+        let (a, b) = (first.minimum_size(), second.minimum_size());
+        let (min_a, min_b) = match direction {
+            Direction::Right => (a.0, b.0),
+            Direction::Down => (a.1, b.1),
+        };
+        if total >= min_a + min_b {
+            *ratio = position.clamp(min_a, total - min_b) / total;
+        }
     }
 
     fn remove(&mut self, target: u64) -> Option<u64> {
@@ -250,6 +453,58 @@ mod tests {
         );
         assert_eq!(layout.focused, 1);
         assert!(!layout.close(1));
+    }
+
+    #[test]
+    fn nested_landings_keep_pane_contents_and_recompute_the_final_rectangle() {
+        let mut layout = Layout::default();
+        layout.split(1, Direction::Right, 2, 3);
+        layout.split(3, Direction::Down, 4, 5);
+        for (id, _) in layout.root.panes() {
+            let Some(Node::Pane { session, .. }) = layout.root.find_mut(id) else {
+                unreachable!()
+            };
+            *session = Some(id + 100);
+        }
+        let swapped = layout.root.moved(1, 5, Landing::at(0.5, 0.5), 6).unwrap();
+        assert_eq!(
+            swapped.panes(),
+            [(5, Some(105)), (3, Some(103)), (1, Some(101))]
+        );
+        let moved = layout.root.moved(1, 5, Landing::at(0.01, 0.6), 6).unwrap();
+        assert_eq!(
+            moved.panes(),
+            [(3, Some(103)), (1, Some(101)), (5, Some(105))]
+        );
+        assert_eq!(moved.rect(1, 1201., 801.), Some((0., 401., 600., 400.)));
+        assert!(layout.root.moved(1, 1, Landing::Swap, 6).is_none());
+        assert!(layout.root.moved(1, 2, Landing::Swap, 6).is_none());
+        assert_eq!(
+            layout.root.bordering_splits(5),
+            Some([Some(2), None, Some(4), None])
+        );
+        assert_eq!(
+            moved.bordering_splits(1),
+            Some([None, Some(6), Some(4), None])
+        );
+        assert_eq!(
+            moved.bordering_splits(5),
+            Some([Some(6), None, Some(4), None])
+        );
+    }
+
+    #[test]
+    fn keyboard_navigation_picks_touching_panes_by_shared_edge() {
+        let mut layout = Layout::default();
+        layout.split(1, Direction::Right, 2, 3);
+        layout.split(3, Direction::Down, 4, 5);
+        let tree = &mut layout.root;
+        assert_eq!(tree.neighbor(1, PaneSide::Right, 1201., 901.), Some(3));
+        tree.resize(4, 300., 900.);
+        assert_eq!(tree.neighbor(1, PaneSide::Right, 1201., 901.), Some(5));
+        assert_eq!(tree.neighbor(5, PaneSide::Left, 1201., 901.), Some(1));
+        assert_eq!(tree.neighbor(5, PaneSide::Up, 1201., 901.), Some(3));
+        assert_eq!(tree.neighbor(1, PaneSide::Up, 1201., 901.), None);
     }
 
     #[test]

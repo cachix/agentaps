@@ -694,6 +694,7 @@ impl Workspace {
                             .rounded_md()
                             .border_1()
                             .border_color(palette.color(BORDER))
+                            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                             .child(Input::new(input)),
                     );
                 }

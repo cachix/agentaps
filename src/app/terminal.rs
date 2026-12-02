@@ -1,12 +1,12 @@
 //! Session-owned Rio terminals. Hiding a view never drops its shell.
 use super::*;
 use gpui_kit::Div;
+use gpui_kit::component::menu::ContextMenuExt;
 gpui_rio::bind_gpui!(gpui_kit);
 use gpui_rio::{TerminalColor, TerminalOptions, TerminalStyle, TerminalTheme};
 
 pub(super) struct SessionTerminal {
     entity: Entity<Terminal>,
-    focus: gpui_kit::FocusHandle,
     style: TerminalStyle,
     height: Option<f32>,
     pub(super) open: bool,
@@ -105,6 +105,15 @@ impl Workspace {
         if !self.terminal_picker_available(cx) {
             return;
         }
+        self.create_terminal_session(project_index, window, cx);
+    }
+
+    pub(super) fn create_terminal_session(
+        &mut self,
+        project_index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (id, agent_index) = self.create_session_for_project(
             project_index,
             Vec::new(),
@@ -121,6 +130,7 @@ impl Workspace {
             cx,
         );
         self.start_terminal(id, window, cx);
+        self.persist();
     }
 
     pub(super) fn resize_terminal(
@@ -187,7 +197,7 @@ impl Workspace {
             .iter()
             .filter_map(|(&id, terminal)| {
                 (terminal.open && !terminal.entity.read(cx).is_alive())
-                    .then_some((id, terminal.focus.contains_focused(window, cx)))
+                    .then_some((id, terminal.entity.focus_handle(cx).is_focused(window)))
             })
             .collect();
         for (agent_id, focused) in exited {
@@ -281,7 +291,6 @@ impl Workspace {
                     agent_id,
                     SessionTerminal {
                         entity,
-                        focus: cx.focus_handle(),
                         style,
                         height,
                         open: true,
@@ -332,7 +341,7 @@ impl Workspace {
     pub(super) fn terminal_focused(&self, window: &Window, cx: &App) -> bool {
         self.terminals
             .values()
-            .any(|terminal| terminal.focus.contains_focused(window, cx))
+            .any(|terminal| terminal.entity.focus_handle(cx).is_focused(window))
     }
 
     pub(super) fn render_terminal(&self, agent_id: u64, cx: &mut Context<Self>) -> Option<Div> {
@@ -347,6 +356,9 @@ impl Workspace {
                 .config
                 .terminal
         });
+        let pane_id = self.pane_id;
+        let view = cx.entity();
+        let shell = terminal.entity.downgrade();
         Some(
             div()
                 .flex()
@@ -427,16 +439,22 @@ impl Workspace {
                                     cx.notify();
                                 })),
                         )
-                        .child(
-                            Button::new(("terminal-hide", agent_id))
-                                .ghost()
-                                .compact()
-                                .icon(IconName::Close)
-                                .tooltip("Hide terminal, keeping its shell running")
-                                .on_click(self.pane_listener(cx, move |this, _, window, cx| {
-                                    this.toggle_terminal(agent_id, window, cx);
-                                })),
-                        ),
+                        .when(!standalone, |header| {
+                            header.child(
+                                Button::new(("terminal-hide", agent_id))
+                                    .ghost()
+                                    .compact()
+                                    .icon(IconName::Close)
+                                    .tooltip("Hide terminal, keeping its shell running")
+                                    .on_click(self.pane_listener(
+                                        cx,
+                                        move |this, _, window, cx| {
+                                            this.toggle_terminal(agent_id, window, cx);
+                                        },
+                                    )),
+                            )
+                        })
+                        .when(standalone, |header| header.child(self.pane_controls(cx))),
                 )
                 .child(
                     div()
@@ -444,8 +462,25 @@ impl Workspace {
                         .min_h(px(0.))
                         .min_w(px(0.))
                         .relative()
-                        .track_focus(&terminal.focus)
-                        .child(terminal.entity.clone()),
+                        .id(("terminal-body", agent_id))
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                        .child(terminal.entity.clone())
+                        .context_menu(move |menu, _, cx| {
+                            let copy = shell.clone();
+                            let paste = shell.clone();
+                            let menu = menu
+                                .item(PopupMenuItem::new("Copy").on_click(move |_, _, cx| {
+                                    let _ = copy.update(cx, |term, cx| term.copy(cx));
+                                }))
+                                .item(PopupMenuItem::new("Paste").on_click(move |_, window, cx| {
+                                    let _ = paste.update(cx, |term, cx| {
+                                        term.focus(window, cx);
+                                        term.paste(cx);
+                                    });
+                                }))
+                                .item(PopupMenuItem::separator());
+                            Self::pane_menu_items(menu, pane_id, &view, cx)
+                        }),
                 ),
         )
     }

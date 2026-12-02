@@ -265,9 +265,17 @@ impl Workspace {
                                 .child("Clone into a new local folder, then choose an agent."),
                         )
                         .child(div().text_sm().child("Repository URL"))
-                        .child(Input::new(&self.picker.input).disabled(running))
+                        .child(
+                            div()
+                                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                                .child(Input::new(&self.picker.input).disabled(running)),
+                        )
                         .child(div().text_sm().child("Folder name"))
-                        .child(Input::new(&clone.name).disabled(running))
+                        .child(
+                            div()
+                                .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                                .child(Input::new(&clone.name).disabled(running)),
+                        )
                         .child(
                             Button::new("clone-parent")
                                 .outline()

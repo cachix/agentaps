@@ -31,29 +31,38 @@ impl Workspace {
             if let Some(terminal) = self.render_terminal(agent.config.id, cx) {
                 return chat.child(terminal);
             }
-            return chat.child(
-                div().flex_1().flex().items_center().justify_center().child(
-                    Button::new(("start-terminal-session", agent.config.id))
-                        .icon(IconName::SquareTerminal)
-                        .label("Open terminal")
-                        .disabled(!cfg!(all(
-                            feature = "rio-terminal",
-                            any(target_os = "linux", target_os = "macos")
-                        )))
-                        .on_click(self.pane_listener(cx, move |this, _, window, cx| {
-                            #[cfg(all(
+            return chat
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .px_2()
+                        .py_1()
+                        .child(self.pane_controls(cx)),
+                )
+                .child(
+                    div().flex_1().flex().items_center().justify_center().child(
+                        Button::new(("start-terminal-session", agent.config.id))
+                            .icon(IconName::SquareTerminal)
+                            .label("Open terminal")
+                            .disabled(!cfg!(all(
                                 feature = "rio-terminal",
                                 any(target_os = "linux", target_os = "macos")
-                            ))]
-                            this.toggle_active_terminal(window, cx);
-                            #[cfg(not(all(
-                                feature = "rio-terminal",
-                                any(target_os = "linux", target_os = "macos")
-                            )))]
-                            let _ = (this, window, cx);
-                        })),
-                ),
-            );
+                            )))
+                            .on_click(self.pane_listener(cx, move |this, _, window, cx| {
+                                #[cfg(all(
+                                    feature = "rio-terminal",
+                                    any(target_os = "linux", target_os = "macos")
+                                ))]
+                                this.toggle_active_terminal(window, cx);
+                                #[cfg(not(all(
+                                    feature = "rio-terminal",
+                                    any(target_os = "linux", target_os = "macos")
+                                )))]
+                                let _ = (this, window, cx);
+                            })),
+                    ),
+                );
         }
         let diff_counts = self.pane_diff_counts(project_index);
         let diff_shown = self.diff.visible
@@ -183,6 +192,7 @@ impl Workspace {
                         .id(("session-title-input", agent_id))
                         .w(px(240.))
                         .min_w(px(0.))
+                        .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .child(Input::new(&rename.input))
                 } else {
                     div()
@@ -224,6 +234,7 @@ impl Workspace {
             .ghost()
             .compact()
             .icon(IconName::Ellipsis)
+            .accessibility_label("Session and pane actions")
             .tooltip("Session and pane")
             .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
                 let rename_view = menu_view.clone();
@@ -391,7 +402,8 @@ impl Workspace {
                             }))
                     }),
             )
-            .child(session_menu);
+            .child(session_menu)
+            .child(self.pane_close_button(cx));
         chat = chat.child(
             div()
                 .px_4()
@@ -889,6 +901,7 @@ impl Workspace {
                             .flex_1()
                             .min_w(px(0.))
                             .relative()
+                            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                             .child(
                                 Textarea::new(&self.conversation.composer)
                                     .appearance(false)
