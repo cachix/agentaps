@@ -1269,6 +1269,16 @@ fn verify_workspace_shortcuts(workspace: &Entity<Workspace>, cx: &mut gpui_kit::
             })
         );
     });
+    cx.simulate_keystrokes("ctrl-w");
+    assert_eq!(displayed(cx), Some(403));
+    cx.update(|_, cx| {
+        workspace.update(cx, |this, _| {
+            assert!(this.projects[0].agents[4].config.archived);
+            assert!(!this.projects[0].agents[0].config.archived);
+            this.persistence.wait().unwrap();
+        });
+    });
+    assert!(config::load().unwrap().0.projects[0].agents[4].archived);
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| {
             this.set_view(WorkspaceView::Empty, window, cx)
@@ -3222,6 +3232,12 @@ fn verify_terminal_pane_menu(
         let this = workspace.read(cx);
         assert_eq!(this.pane_layout.root.panes()[1].0, pane);
         assert_eq!(this.view.displayed_session(), Some(session));
+        assert!(this.terminal_focused(window, cx));
+    });
+    cx.simulate_keystrokes("ctrl-w");
+    cx.update(|window, cx| {
+        let this = workspace.read(cx);
+        assert_eq!(this.session_location(id), Some(session));
         assert!(this.terminal_focused(window, cx));
     });
     cx.update(|window, cx| window.click(("pane-close", pane), cx));

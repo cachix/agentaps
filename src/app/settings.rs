@@ -952,6 +952,7 @@ impl Workspace {
                 vec![
                     Shortcut::NewSession,
                     Shortcut::QuickOpen,
+                    Shortcut::ArchiveSession,
                     Shortcut::FocusPane(crate::panes::PaneSide::Left),
                     Shortcut::FocusPane(crate::panes::PaneSide::Down),
                     Shortcut::FocusPane(crate::panes::PaneSide::Up),

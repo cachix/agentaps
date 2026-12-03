@@ -8,6 +8,7 @@ pub(super) enum Shortcut {
     QuickOpen,
     ToggleTerminal,
     NewSession,
+    ArchiveSession,
     OpenSettings,
     ToggleSidebar,
     ToggleDiff,
@@ -40,7 +41,7 @@ pub(super) enum Shortcut {
 }
 
 impl Shortcut {
-    pub(super) const ALL: [Self; 36] = [
+    pub(super) const ALL: [Self; 37] = [
         Self::FocusPane(PaneSide::Left),
         Self::FocusPane(PaneSide::Down),
         Self::FocusPane(PaneSide::Up),
@@ -48,6 +49,7 @@ impl Shortcut {
         Self::QuickOpen,
         Self::ToggleTerminal,
         Self::NewSession,
+        Self::ArchiveSession,
         Self::OpenSettings,
         Self::ToggleSidebar,
         Self::ToggleDiff,
@@ -88,6 +90,7 @@ impl Shortcut {
             Self::QuickOpen => "quick_open",
             Self::ToggleTerminal => "toggle_terminal",
             Self::NewSession => "new_session",
+            Self::ArchiveSession => "archive_session",
             Self::OpenSettings => "open_settings",
             Self::ToggleSidebar => "toggle_sidebar",
             Self::ToggleDiff => "toggle_diff",
@@ -130,6 +133,7 @@ impl Shortcut {
             Self::QuickOpen => "New session in folder",
             Self::ToggleTerminal => "Show or hide the session terminal",
             Self::NewSession => "New session",
+            Self::ArchiveSession => "Archive session",
             Self::OpenSettings => "Open settings",
             Self::ToggleSidebar => "Show or hide sidebar",
             Self::ToggleDiff => "Show or hide diff",
@@ -196,6 +200,7 @@ impl Shortcut {
             Self::ZoomReset => Some(Box::new(ZoomReset)),
             Self::Quit => Some(Box::new(Quit)),
             Self::NewSession => Some(Box::new(NewSession)),
+            Self::ArchiveSession => Some(Box::new(ArchiveSession)),
             Self::OpenSettings => Some(Box::new(OpenSettings)),
             Self::ToggleSidebar => Some(Box::new(ToggleSidebar)),
             Self::ToggleDiff => Some(Box::new(ToggleDiff)),
@@ -497,7 +502,9 @@ impl Workspace {
                 feature = "rio-terminal",
                 any(target_os = "linux", target_os = "macos")
             ))]
-            if !shortcut.global() && self.terminal_focused(window, cx) {
+            if (!shortcut.global() || shortcut == Shortcut::ArchiveSession)
+                && self.terminal_focused(window, cx)
+            {
                 continue;
             }
             if !self.shortcut_customized(shortcut)
