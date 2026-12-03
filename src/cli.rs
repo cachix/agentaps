@@ -40,19 +40,33 @@ pub fn run_toggle(mut args: impl Iterator<Item = OsString>) -> ExitCode {
     }
 }
 
-pub(crate) fn skill_context(embed: bool) -> serde_json::Value {
-    if embed {
-        serde_json::json!({"type":"resource","resource":{
-            "uri":SESSION_SKILL_URI,"mimeType":"text/markdown","text":SESSION_SKILL
-        }})
-    } else {
-        serde_json::json!({"type":"text","text":SESSION_SKILL})
-    }
+pub(crate) fn skill_system_prompt() -> serde_json::Value {
+    serde_json::json!({"mode":"append","content":[{"type":"text","text":SESSION_SKILL}]})
 }
 
 pub(crate) fn is_skill_context(block: &serde_json::Value) -> bool {
     (block["type"] == "resource" && block["resource"]["uri"] == SESSION_SKILL_URI)
         || (block["type"] == "text" && block["text"] == SESSION_SKILL)
+}
+
+/// Older adapters can replay the injected resource as a URI and context in text chunks.
+pub(crate) fn remove_replayed_skill_context(text: &mut String) -> bool {
+    let opening = "<context ref=\"agentaps://skills/agentaps/SKILL.md\">";
+    let closing = "</context>";
+    let mut removed = false;
+    while let Some((before, body)) = text.split_once(opening) {
+        let Some(end) = body.find(closing) else {
+            break;
+        };
+        let start = before
+            .trim_end_matches(['\r', '\n'])
+            .strip_suffix(SESSION_SKILL_URI)
+            .map_or(before.len(), str::len);
+        let end = before.len() + opening.len() + end + closing.len();
+        text.replace_range(start..end, "");
+        removed = true;
+    }
+    removed
 }
 
 pub fn run_new_session(args: impl Iterator<Item = OsString>) -> ExitCode {

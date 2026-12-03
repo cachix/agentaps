@@ -24,7 +24,7 @@ pub(crate) use prompt::{file_context_preview, shell_command, shell_command_in_me
 pub(crate) use protocol::initialize_params;
 use protocol::{
     ImageData, SessionUpdate, accepts_audio, accepts_embedded_context, accepts_images,
-    decode_update, parse_available_commands,
+    accepts_system_prompt, decode_update, parse_available_commands,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +147,7 @@ pub(crate) struct SessionController {
     pub(crate) accepts_images: bool,
     pub(crate) accepts_audio: bool,
     pub(crate) accepts_embedded_context: bool,
+    accepts_system_prompt: bool,
     pub(crate) images: ImageStore,
     pub(crate) active_work: bool,
     pub(crate) awaiting_response: bool,
@@ -424,9 +425,7 @@ impl SessionController {
         if self.session_id.is_none() {
             return Err("Agent is not connected".into());
         }
-        let request = json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{
-            "cwd":path,"mcpServers":[]
-        }});
+        let request = self.new_session_request(path);
         self.send(request.clone())?;
         self.resetting_context = true;
         self.reset_settings = [
@@ -626,6 +625,7 @@ impl SessionController {
             accepts_images: false,
             accepts_audio: false,
             accepts_embedded_context: false,
+            accepts_system_prompt: false,
             images,
             active_work: false,
             awaiting_response: false,
@@ -866,11 +866,6 @@ impl SessionController {
         .into_iter()
         .chain(images)
         .chain(files)
-        .chain(
-            self.connection
-                .as_ref()
-                .and_then(|connection| connection.session_skill(self.accepts_embedded_context)),
-        )
         .collect();
         let request = json!({"jsonrpc":"2.0","id":id,"method":"session/prompt","params":{
             "sessionId":session_id,"prompt":blocks
@@ -1168,6 +1163,23 @@ pub(crate) enum UiRequest {
 }
 
 impl SessionController {
+    fn session_system_prompt(&self) -> Option<Value> {
+        (self.accepts_system_prompt
+            && self
+                .connection
+                .as_ref()
+                .is_some_and(Connection::has_session_control))
+        .then(crate::cli::skill_system_prompt)
+    }
+
+    fn new_session_request(&self, path: &Path) -> Value {
+        let mut params = json!({"cwd":path,"mcpServers":[]});
+        if let Some(system_prompt) = self.session_system_prompt() {
+            params["systemPrompt"] = system_prompt;
+        }
+        json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":params})
+    }
+
     pub(crate) fn start_new_session(agent: &mut SessionController, path: &Path) {
         agent.restoring = None;
         agent.active_work = false;
@@ -1181,9 +1193,7 @@ impl SessionController {
         agent.session_id = None;
         agent.config.session_id = None;
         agent.config.session_has_activity = false;
-        let request = json!({"jsonrpc":"2.0","id":2,"method":"session/new","params":{
-            "cwd":path,"mcpServers":[]
-        }});
+        let request = agent.new_session_request(path);
         if let Err(error) = agent.send(request.clone()) {
             agent.status = Status::Error;
             agent.log(Role::System, error);
@@ -1209,6 +1219,12 @@ impl SessionController {
         }});
         if agent.protocol == Some(ProtocolVersion::V2) {
             request["params"]["replayFrom"] = json!({"type":"start"});
+        }
+        // A fork can load its source for history before opening a separate session.
+        if !agent.config.fork_pending
+            && let Some(system_prompt) = agent.session_system_prompt()
+        {
+            request["params"]["systemPrompt"] = system_prompt;
         }
         agent.messages.clear();
         agent.config.prompt_history.clear();
@@ -1337,7 +1353,7 @@ impl SessionController {
                 agent.reset_settings.clear();
                 agent.resetting_context = false;
             }
-            if id == 2 && agent.restoring.take().is_some() {
+            if id == 2 && agent.finish_restore() {
                 agent.log(
                     Role::System,
                     format!("Could not restore the previous session: {message}"),
@@ -1419,6 +1435,7 @@ impl SessionController {
                     agent.accepts_audio = accepts_audio(protocol, &value["result"]);
                     agent.accepts_embedded_context =
                         accepts_embedded_context(protocol, &value["result"]);
+                    agent.accepts_system_prompt = accepts_system_prompt(protocol, &value["result"]);
                     if agent.config.fork_pending && agent.messages.is_empty() {
                         if let Some(source) = &agent.config.fork_source {
                             if let Some(mode) =
@@ -1458,7 +1475,7 @@ impl SessionController {
                 }
             }
             2 => {
-                if agent.restoring.take().is_some() {
+                if agent.finish_restore() {
                     if agent.config.fork_pending {
                         if !agent.restore_fork_history() {
                             agent.status = Status::Error;
@@ -1503,6 +1520,21 @@ impl SessionController {
             }
         }
         None
+    }
+
+    fn finish_restore(&mut self) -> bool {
+        if self.restoring.take().is_none() {
+            return false;
+        }
+        self.messages.retain_mut(|entry| {
+            if entry.role == Role::User
+                && crate::cli::remove_replayed_skill_context(&mut entry.text)
+            {
+                return !entry.text.is_empty() || !entry.images.is_empty();
+            }
+            true
+        });
+        true
     }
 
     fn rebuild_prompt_history(&mut self) {

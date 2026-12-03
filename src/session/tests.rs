@@ -970,6 +970,13 @@ fn v1_load_replays_user_agent_and_tool_history() {
     SessionController::handle_update(
         &mut agent,
         &json!({"params":{"sessionId":"session-1","update":{
+            "sessionUpdate":"user_message_chunk","content":{"type":"text",
+                "text":"agentaps://skills/agentaps/SKILL.md\n<context ref=\"agentaps://skills/agentaps/SKILL.md\">\nOlder instructions\n</context>"}
+        }}}),
+    );
+    SessionController::handle_update(
+        &mut agent,
+        &json!({"params":{"sessionId":"session-1","update":{
             "sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Saved reply"}
         }}}),
     );
@@ -1028,52 +1035,78 @@ fn next_request(rx: &mpsc::Receiver<Event>) -> Value {
 
 #[cfg(unix)]
 #[test]
-fn local_session_skill_uses_negotiated_context_and_stays_out_of_user_messages() {
+fn local_session_skill_is_supplied_during_setup_when_supported() {
     for version in [ProtocolVersion::V1, ProtocolVersion::V2] {
-        for embed in [false, true] {
+        for supported in [false, true] {
             let mut agent = agent(version);
-            agent.accepts_embedded_context = embed;
             let incoming = echo_requests(&mut agent);
-            for prompt in ["Open a new session", "What can you do?"] {
-                agent.start_prompt(prompt.into()).unwrap();
-                let request = next_request(&incoming);
-                let blocks = request["params"]["prompt"].as_array().unwrap();
-                assert_eq!(blocks.len(), 2);
-                assert_eq!(blocks[0], json!({"type":"text","text":prompt}));
-                let skill = &blocks[1];
-                let instructions = if embed {
-                    assert_eq!(skill["type"], "resource");
-                    assert_eq!(skill["resource"]["mimeType"], "text/markdown");
-                    skill["resource"]["text"].as_str().unwrap()
-                } else {
-                    assert_eq!(skill["type"], "text");
-                    skill["text"].as_str().unwrap()
-                };
-                assert!(instructions.contains("agentaps new-session"));
-                match version {
-                    ProtocolVersion::V1 => {
-                        serde_json::from_value::<agent_client_protocol_schema::v1::PromptRequest>(
-                            request["params"].clone(),
-                        )
-                        .unwrap();
-                    }
-                    _ => {
-                        serde_json::from_value::<v2::PromptRequest>(request["params"].clone())
-                            .unwrap();
-                    }
-                }
-                let (visible, images) = protocol::message_content(&request["params"]["prompt"]);
-                assert_eq!(visible, prompt);
-                assert!(images.is_empty());
-                assert_eq!(agent.config.active_prompt.as_deref(), Some(prompt));
+            let capability = if supported {
+                json!({"systemPrompt":{}})
+            } else {
+                json!({})
+            };
+            let initialize = match version {
+                ProtocolVersion::V1 => json!({
+                    "protocolVersion":1,"agentCapabilities":{"sessionCapabilities":capability}
+                }),
+                _ => json!({
+                    "protocolVersion":2,"info":{"name":"fixture","version":"1"},
+                    "capabilities":{"session":capability}
+                }),
+            };
+            agent.handle_message(Path::new("/"), &json!({"id":1,"result":initialize}));
+            let request = next_request(&incoming);
+            assert_eq!(request["method"], "session/new");
+            let params = &request["params"];
+            let has_system_prompt = match version {
+                ProtocolVersion::V1 => serde_json::from_value::<
+                    agent_client_protocol_schema::v1::NewSessionRequest,
+                >(params.clone())
+                .unwrap()
+                .system_prompt
+                .is_some(),
+                _ => serde_json::from_value::<v2::NewSessionRequest>(params.clone())
+                    .unwrap()
+                    .system_prompt
+                    .is_some(),
+            };
+            assert_eq!(has_system_prompt, supported);
+            if supported {
+                assert_eq!(params["systemPrompt"]["mode"], "append");
                 assert!(
-                    agent
-                        .messages
-                        .iter()
-                        .all(|message| !message.text.contains("SKILL.md"))
+                    params["systemPrompt"]["content"][0]["text"]
+                        .as_str()
+                        .unwrap()
+                        .contains("agentaps new-session")
                 );
-                agent.handle_prompt_response(&json!({"stopReason":"end_turn"}));
+            } else {
+                assert!(params.get("systemPrompt").is_none());
             }
+            agent.handle_message(
+                Path::new("/"),
+                &json!({"id":2,"result":{"sessionId":"session-1"}}),
+            );
+            agent.start_prompt("Open a new session".into()).unwrap();
+            assert_eq!(
+                next_request(&incoming)["params"]["prompt"],
+                json!([{"type":"text","text":"Open a new session"}])
+            );
+
+            let restore_mode = match version {
+                ProtocolVersion::V1 => RestoreMode::Load,
+                _ => RestoreMode::Resume,
+            };
+            SessionController::resume_session(
+                &mut agent,
+                Path::new("/"),
+                restore_mode,
+                "session-1".into(),
+            );
+            let resume = next_request(&incoming);
+            assert_eq!(
+                resume["params"].get("systemPrompt"),
+                params.get("systemPrompt")
+            );
         }
     }
 }
@@ -1083,6 +1116,7 @@ fn local_session_skill_uses_negotiated_context_and_stays_out_of_user_messages() 
 fn context_reset_keeps_live_agent_and_restores_settings_before_prompts() {
     for protocol in [ProtocolVersion::V1, ProtocolVersion::V2] {
         let mut session = agent(protocol);
+        session.accepts_system_prompt = true;
         session.active_work = false;
         session.status = Status::Idle;
         session.config.title = Some("My task".into());
@@ -1105,7 +1139,9 @@ fn context_reset_keeps_live_agent_and_restores_settings_before_prompts() {
         let rx = echo_requests(&mut session);
         session.next_request_id = 20;
         session.reset_context(Path::new("/")).unwrap();
-        assert_eq!(next_request(&rx)["method"], "session/new");
+        let reset = next_request(&rx);
+        assert_eq!(reset["method"], "session/new");
+        assert_eq!(reset["params"]["systemPrompt"]["mode"], "append");
         assert_eq!(session.config.id, 1);
         assert_eq!(session.config.session_title(), None);
         assert_eq!(session.config.custom_title, None);
@@ -1290,8 +1326,11 @@ fn v2_resume_requests_history_and_rebuilds_the_view_from_harness_replay() {
     assert!(matches!(typed.replay_from, Some(v2::ReplayFrom::Start(_))));
     assert_eq!(request["method"], "session/resume");
     assert!(session.messages.is_empty());
+    let user_text = "Earlier request\n<context ref=\"file:///project/notes.md\">\nKeep this attachment\n</context>";
     for update in [
-        json!({"sessionUpdate":"user_message","messageId":"user-1","content":[{"type":"text","text":"Earlier request"}]}),
+        json!({"sessionUpdate":"user_message","messageId":"user-1","content":[{"type":"text","text":user_text}]}),
+        json!({"sessionUpdate":"user_message_chunk","messageId":"user-1","content":{"type":"text","text":"agentaps://skills/agentaps/SKILL.md\n<context ref=\"agentaps://skills/agentaps/"}}),
+        json!({"sessionUpdate":"user_message_chunk","messageId":"user-1","content":{"type":"text","text":"SKILL.md\">\nOlder instructions\n</context>"}}),
         json!({"sessionUpdate":"agent_message","messageId":"agent-1","content":[{"type":"text","text":"Earlier reply"}]}),
         json!({"sessionUpdate":"agent_message_chunk","messageId":"agent-1","content":{"type":"text","text":" continued"}}),
         json!({"sessionUpdate":"tool_call_update","toolCallId":"tool-1","title":"Read file","status":"completed"}),
@@ -1300,9 +1339,10 @@ fn v2_resume_requests_history_and_rebuilds_the_view_from_harness_replay() {
     }
     session.handle_message(Path::new("/"), &json!({"id":2,"result":{}}));
     assert_eq!(session.messages.len(), 3);
+    assert_eq!(session.messages[0].text, user_text);
     assert_eq!(session.messages[1].text, "Earlier reply continued");
     assert_eq!(session.messages[2].role, Role::Tool);
-    assert_eq!(session.config.prompt_history, ["Earlier request"]);
+    assert_eq!(session.config.prompt_history, [user_text]);
     assert!(session.snapshot().messages.is_empty());
     assert!(session.snapshot().prompt_history.is_empty());
 }
@@ -1332,12 +1372,13 @@ fn unsubmitted_fork_reloads_its_source_after_restart_without_saving_a_transcript
     let rx = echo_requests(&mut fork);
     fork.handle_message(
         Path::new("/"),
-        &json!({"id":1,"result":{"protocolVersion":2,"info":{"name":"fixture","version":"1"},"capabilities":{"session":{}}}}),
+        &json!({"id":1,"result":{"protocolVersion":2,"info":{"name":"fixture","version":"1"},"capabilities":{"session":{"systemPrompt":{}}}}}),
     );
     let request = next_request(&rx);
     assert_eq!(request["method"], "session/resume");
     assert_eq!(request["params"]["sessionId"], "session-1");
     assert_eq!(request["params"]["replayFrom"]["type"], "start");
+    assert!(request["params"].get("systemPrompt").is_none());
     for (id, role, text) in [
         ("user-1", "user_message", "First question"),
         ("agent-1", "agent_message", "First reply"),
@@ -1349,7 +1390,9 @@ fn unsubmitted_fork_reloads_its_source_after_restart_without_saving_a_transcript
         }}}));
     }
     fork.handle_message(Path::new("/"), &json!({"id":2,"result":{}}));
-    assert_eq!(next_request(&rx)["method"], "session/new");
+    let request = next_request(&rx);
+    assert_eq!(request["method"], "session/new");
+    assert_eq!(request["params"]["systemPrompt"]["mode"], "append");
     assert_eq!(fork.messages.len(), 2);
     fork.handle_message(
         Path::new("/"),
@@ -1580,8 +1623,7 @@ fn prompts_send_saved_images_to_agents_that_accept_them() {
         value["params"]["prompt"],
         json!([
             {"type":"text","text":"What is this?"},
-            {"type":"image","mimeType":"image/png","data":"cGl4ZWxz"},
-            crate::cli::skill_context(false)
+            {"type":"image","mimeType":"image/png","data":"cGl4ZWxz"}
         ])
     );
     let sent = agent.messages.last().unwrap();
@@ -1603,10 +1645,7 @@ fn prompts_send_saved_images_to_agents_that_accept_them() {
     };
     assert_eq!(
         value["params"]["prompt"],
-        json!([
-            {"type":"image","mimeType":"image/jpeg","data":"cGhvdG8="},
-            crate::cli::skill_context(false)
-        ])
+        json!([{"type":"image","mimeType":"image/jpeg","data":"cGhvdG8="}])
     );
 }
 
@@ -1713,8 +1752,7 @@ fn prompts_embed_text_files_and_link_the_rest() {
     assert_eq!(
         sent(),
         json!([
-            {"type":"text","text":"Read these"}, link(&notes), link(&archive),
-            crate::cli::skill_context(false)
+            {"type":"text","text":"Read these"}, link(&notes), link(&archive)
         ])
     );
     assert_eq!(
@@ -1736,8 +1774,7 @@ fn prompts_embed_text_files_and_link_the_rest() {
             {"type":"resource","resource":{
                 "uri":"file:///project/notes.md","mimeType":"text/plain","text":"# Notes"
             }},
-            link(&archive),
-            crate::cli::skill_context(true)
+            link(&archive)
         ])
     );
     assert_eq!(
