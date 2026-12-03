@@ -22,6 +22,9 @@
 
   enterShell = lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
     unset NIX_CFLAGS_COMPILE NIX_LDFLAGS
+
+    # Host Vulkan drivers can require a newer glibc than the shell provides.
+    export XDG_DATA_DIRS="''${XDG_DATA_DIRS:-/usr/local/share:/usr/share}:${pkgs.mesa}/share"
   '';
 
   languages.rust = {
