@@ -262,7 +262,7 @@ impl Shortcut {
             Self::FocusPane(PaneSide::Down) => vec!["alt-down", "alt-j"],
             Self::FocusPane(PaneSide::Up) => vec!["alt-up", "alt-k"],
             Self::FocusPane(PaneSide::Right) => vec!["alt-right", "alt-l"],
-            Self::ToggleTerminal => vec!["ctrl-t"],
+            Self::ToggleTerminal => vec!["ctrl-shift-t"],
             Self::Send => vec![match send_key {
                 SendKey::Enter => "enter",
                 SendKey::ShiftEnter => "shift-enter",
@@ -627,7 +627,7 @@ mod tests {
         if Shortcut::ToggleTerminal.available() {
             let toggle = Shortcut::ToggleTerminal.keys(&bindings, SendKey::Enter);
             assert_eq!(toggle.len(), 1);
-            assert_eq!(toggle[0], Keystroke::parse("ctrl-t").unwrap());
+            assert_eq!(toggle[0], Keystroke::parse("ctrl-shift-t").unwrap());
             assert_eq!(
                 conflict(Shortcut::QuickOpen, &toggle[0], &bindings, SendKey::Enter),
                 Some(Shortcut::ToggleTerminal)

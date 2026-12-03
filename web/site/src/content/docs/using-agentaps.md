@@ -7,7 +7,7 @@ description: Sessions, split panes, themes, diffs, the terminal, and SSH project
 - **Copy messages and links.** Hover over a message and select **Copy** to copy its text. In the desktop app, right-click a link in a conversation to copy its address. A **Link copied** confirmation appears. Left-click or middle-click the link to open it.
 - **Choose your theme.** Open **Theme** using the settings button at the bottom of the sidebar. Choose Agentaps, System, or a bundled light or dark palette. Agentaps follows the desktop light/dark scheme using its own palettes; bundled presets keep their selected scheme. The choice and zoom are remembered across restarts. On Linux, System follows the current GTK or Qt theme, including desktop settings changes.
 - **Review local changes.** Select **Diff** in a conversation to inspect staged and unstaged changes against HEAD. Open files in unified or split view. The diff refreshes as the checkout changes.
-- **Open a terminal.** Use the terminal icon or **Ctrl+T** for a shell below the composer in local macOS and Linux sessions. See the [terminal guide](/terminal/).
+- **Open a terminal.** Use the terminal icon or **Ctrl+Shift+T** for a shell below the composer in local macOS and Linux sessions. See the [terminal guide](/terminal/).
 - **Use your agent's controls.** Choose a model or reasoning effort when the agent offers them, run its slash commands, and answer ACP form questions in the chat.
 - **Work over SSH.** Enter a path such as `ssh://user@server.example/home/user/project` when creating a project. Agentaps runs the agent on that server using your existing SSH configuration and keys. The agent and its ACP adapter must be installed there, and the server's host key must already be known. Try `ssh user@server.example` first. Diff review is currently available for local projects only.
 - **Continue in a browser.** Pair a phone browser with the desktop app to read conversations, send prompts, stop turns, and answer permission requests. Agent processes and project files stay on the desktop computer or SSH host.
@@ -47,7 +47,7 @@ The tray or menu bar icon offers **Show / Hide Agentaps** and **Quit Agentaps**.
 
 Keyboard shortcuts use Cmd on macOS and Ctrl elsewhere: **N** starts a new session with the current agent, **Shift+N** picks a folder for a new session, **,** opens settings, **B** toggles the sidebar, **Shift+D** toggles the diff, and **K** searches sessions. **Ctrl+Tab** and **Ctrl+Shift+Tab** move between sessions. **1** to **9** jump to the first nine sessions in the sidebar. **=**, **-**, and **0** zoom in, out, and reset.
 
-Press **Ctrl+W** to archive the current session when focus is outside the terminal. You can change this shortcut in **Settings → Key bindings**.
+Press **Ctrl+T** to start a new session with the current agent and project. Press **Ctrl+W** to archive the current session when focus is outside the terminal. You can change these shortcuts in **Settings → Key bindings**.
 
 ## Open sessions from an agent
 

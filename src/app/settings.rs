@@ -960,6 +960,7 @@ impl Workspace {
                     Shortcut::OpenSettings,
                     Shortcut::ToggleSidebar,
                     Shortcut::ToggleDiff,
+                    Shortcut::ToggleTerminal,
                     Shortcut::SearchSessions,
                     Shortcut::NextSession,
                     Shortcut::PreviousSession,

@@ -2699,7 +2699,10 @@ fn key_bindings() -> Vec<KeyBinding> {
             KeyBinding::new("ctrl-0", ZoomReset, None),
         ]
     };
-    bindings.push(KeyBinding::new("ctrl-w", ArchiveSession, None));
+    bindings.extend([
+        KeyBinding::new("ctrl-t", NewSession, None),
+        KeyBinding::new("ctrl-w", ArchiveSession, None),
+    ]);
     bindings.extend(session_slots);
     bindings
 }

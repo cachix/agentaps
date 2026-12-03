@@ -18,7 +18,7 @@ below the composer and follows the app's theme, using its monospace font at
 the smaller code-text size (13 px at default zoom). Generic Monospace aliases
 and missing theme fonts resolve to an installed monospace family to keep
 columns aligned. The terminal follows live dark/light changes and app zoom.
-**Ctrl+T** toggles the terminal in the focused session, including from
+**Ctrl+Shift+T** toggles the terminal in the focused session, including from
 the shell.
 Opening focuses the shell; hiding returns focus to the composer. The shortcut
 can be changed in Settings > Key bindings.

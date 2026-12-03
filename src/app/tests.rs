@@ -1257,7 +1257,7 @@ fn verify_workspace_shortcuts(workspace: &Entity<Workspace>, cx: &mut gpui_kit::
     });
 
     // New Session repeats the displayed session's agent in the same project.
-    cx.simulate_keystrokes(&format!("{primary}-n"));
+    cx.simulate_keystrokes("ctrl-t");
     cx.update(|_, cx| {
         let this = workspace.read(cx);
         assert_eq!(this.projects[0].agents.len(), 5);
@@ -1297,7 +1297,7 @@ fn verify_workspace_shortcuts(workspace: &Entity<Workspace>, cx: &mut gpui_kit::
             this.set_view(WorkspaceView::Empty, window, cx)
         })
     });
-    cx.dispatch_action(NewSession);
+    cx.simulate_keystrokes(&format!("{primary}-n"));
     assert!(cx.update(|_, cx| matches!(
         workspace.read(cx).view,
         WorkspaceView::NewSession {
