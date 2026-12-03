@@ -49,7 +49,7 @@ Keyboard shortcuts use Cmd on macOS and Ctrl elsewhere: **N** starts a new sessi
 
 ## Open sessions from an agent
 
-Agents running locally in Agentaps can invoke `agentaps new-session` from their shell tools to open and select a fresh session with the same project and agent command. The calling session keeps its context and continues running. Agentaps includes its bundled `agentaps` skill in each local ACP prompt so the agent knows how to use the command, using embedded context when supported and text otherwise. This command requires the session environment provided to the agent by Agentaps; SSH agents and standalone terminal sessions are not supported.
+Agents running locally in Agentaps can invoke `agentaps new-session` from their shell tools to open and select a fresh session with the same project and agent command. The calling session keeps its context and continues running. Agentaps supplies the bundled instructions during session setup when the ACP adapter supports client-provided system prompts. The command requires the local session environment provided to the agent by Agentaps.
 
 Use `agentaps new-session --no-open` to create an empty session in the sidebar while keeping desktop layout and focus. Add `--json` to either mode for machine-readable output such as `{"session_id":123}`.
 

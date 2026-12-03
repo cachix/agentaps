@@ -57,7 +57,7 @@ pub struct Connection {
     pub id: u64,
     child: Child,
     outgoing: Sender<Value>,
-    _cli_server: Option<crate::cli::Server>,
+    cli_server: Option<crate::cli::Server>,
 }
 
 impl Connection {
@@ -190,7 +190,7 @@ impl Connection {
             id: connection_id,
             child,
             outgoing,
-            _cli_server: cli_server,
+            cli_server,
         })
     }
 
@@ -200,10 +200,8 @@ impl Connection {
             .map_err(|_| "Agent disconnected".into())
     }
 
-    pub fn session_skill(&self, embed: bool) -> Option<Value> {
-        self._cli_server
-            .as_ref()
-            .map(|_| crate::cli::skill_context(embed))
+    pub fn has_session_control(&self) -> bool {
+        self.cli_server.is_some()
     }
 }
 

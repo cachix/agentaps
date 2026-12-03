@@ -12,6 +12,7 @@ Notable changes to Agentaps are recorded here.
 
 ### Fixed
 
+- Keep the bundled Agentaps skill out of chat messages, including when reopening sessions that recorded it as an attachment.
 - Prevent the conversation link test from failing intermittently when a copy confirmation overlaps the next link.
 
 ### Changed

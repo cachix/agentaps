@@ -73,6 +73,16 @@ pub(super) fn accepts_embedded_context(protocol: ProtocolVersion, initialize: &V
     }
 }
 
+pub(super) fn accepts_system_prompt(protocol: ProtocolVersion, initialize: &Value) -> bool {
+    match protocol {
+        ProtocolVersion::V1 => {
+            initialize["agentCapabilities"]["sessionCapabilities"]["systemPrompt"].is_object()
+        }
+        ProtocolVersion::V2 => initialize["capabilities"]["session"]["systemPrompt"].is_object(),
+        _ => false,
+    }
+}
+
 pub(super) struct ImageData {
     pub(super) mime_type: String,
     pub(super) data: String,
