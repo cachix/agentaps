@@ -131,6 +131,7 @@ actions!(
     [
         QuickOpen,
         NewSession,
+        ArchiveSession,
         OpenSettings,
         ToggleSidebar,
         ToggleDiff,
@@ -2021,6 +2022,24 @@ impl Workspace {
         }
     }
 
+    fn archive_session(&mut self, _: &ArchiveSession, window: &mut Window, cx: &mut Context<Self>) {
+        #[cfg(all(
+            feature = "rio-terminal",
+            any(target_os = "linux", target_os = "macos")
+        ))]
+        if self.terminal_focused(window, cx) {
+            cx.propagate();
+            return;
+        }
+        if self.settings.is_some() {
+            return;
+        }
+        self.activate_keyboard_pane(window, cx);
+        if let Some(session) = self.view.displayed_session() {
+            self.set_archived(session.project_index, session.agent_index, true, window, cx);
+        }
+    }
+
     fn toggle_sidebar(&mut self, _: &ToggleSidebar, window: &mut Window, cx: &mut Context<Self>) {
         self.sidebar_hidden = !self.sidebar_hidden;
         if self.sidebar_hidden
@@ -2680,6 +2699,7 @@ fn key_bindings() -> Vec<KeyBinding> {
             KeyBinding::new("ctrl-0", ZoomReset, None),
         ]
     };
+    bindings.push(KeyBinding::new("ctrl-w", ArchiveSession, None));
     bindings.extend(session_slots);
     bindings
 }
@@ -2793,6 +2813,12 @@ pub(crate) fn run(requests: Option<async_channel::Receiver<crate::desktop_contro
             }
             on_workspace_action(window_handle, workspace.clone(), Workspace::quick_open, cx);
             on_workspace_action(window_handle, workspace.clone(), Workspace::new_session, cx);
+            on_workspace_action(
+                window_handle,
+                workspace.clone(),
+                Workspace::archive_session,
+                cx,
+            );
             on_workspace_action(
                 window_handle,
                 workspace.clone(),

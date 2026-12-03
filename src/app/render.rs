@@ -487,6 +487,7 @@ impl Render for Workspace {
             .bg(palette.color(BG))
             .on_action(cx.listener(Self::quick_open))
             .on_action(cx.listener(Self::new_session))
+            .on_action(cx.listener(Self::archive_session))
             .on_action(cx.listener(Self::open_settings_action))
             .on_action(cx.listener(Self::toggle_sidebar))
             .on_action(cx.listener(Self::toggle_diff))

@@ -6,6 +6,7 @@ Notable changes to Agentaps are recorded here.
 
 ### Added
 
+- Press Ctrl+W to archive the current desktop session. The shortcut can be changed in Key Bindings.
 - Focus adjacent panes with Alt+arrows or Alt+H/J/K/L. Open a terminal directly from the project picker.
 - Hold Alt and drag a desktop pane to swap it or place it beside another pane. Alt-right-drag resizes its nearest dividers.
 - Use pane menu icons to split a view, open a local terminal, or close the pane. The usage guide covers pane commands and drag gestures.
