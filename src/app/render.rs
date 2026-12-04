@@ -70,6 +70,33 @@ fn paired_ago(paired_at: u64) -> String {
 }
 
 impl Workspace {
+    fn render_activity_button(&self, cx: &mut Context<Self>) -> Button {
+        let now = Instant::now();
+        let active = self.activity.is_active(now);
+        let status = if active { "Active" } else { "Idle" };
+        let (launch, total) = self.activity.minutes(now);
+        let clock = format!("{}:{:02}", launch / 60, launch % 60);
+        let duration = |minutes: u64| format!("{} h {} m", minutes / 60, minutes % 60);
+        let details = format!(
+            "Active time this launch {} · Total {} · {status}",
+            duration(launch),
+            duration(total)
+        );
+        let palette = theme::palette(cx);
+        Button::new("workspace-activity")
+            .ghost()
+            .xsmall()
+            .compact()
+            .text_color(palette.color(if active { TEXT } else { MUTED }))
+            .icon(gpui_kit::assets::IconName::Clock)
+            .label(clock)
+            .accessibility_label(details.clone())
+            .tooltip(details)
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.open_settings_section(settings::SettingsSection::Activity, window, cx);
+            }))
+    }
+
     fn render_notice(
         &self,
         notice: &Notice,
@@ -479,12 +506,16 @@ impl Render for Workspace {
         ))]
         self.sync_terminals(cx);
         let palette = theme::palette(cx);
+        let activity_tracking = self.activity.enabled();
         let root = div()
             .track_focus(&self.workspace_focus)
             .relative()
             .size_full()
             .flex()
             .bg(palette.color(BG))
+            .when(activity_tracking, |root| {
+                root.child(Self::activity_pointer_listener(cx))
+            })
             .on_action(cx.listener(Self::quick_open))
             .on_action(cx.listener(Self::new_session))
             .on_action(cx.listener(Self::archive_session))
@@ -577,11 +608,10 @@ impl Render for Workspace {
         let mut chat = div()
             .flex_1()
             .min_w(px(0.))
-            .h_full()
+            .min_h(px(0.))
             .relative()
             .flex()
-            .flex_col()
-            .bg(palette.color(BG));
+            .flex_col();
         chat = chat.child(self.render_panes(window, cx));
         if let Some(notice) = &self.notice {
             chat = chat.child(self.render_notice(notice, "workspace-notice", cx));
@@ -590,24 +620,38 @@ impl Render for Workspace {
             .when_some(mobile_loading, |chat, loading| chat.child(loading))
             .when_some(mobile_pairing, |chat, pairing| chat.child(pairing))
             .when_some(mobile_provider, |chat, provider| chat.child(provider));
+        let footer = (activity_tracking || self.sidebar_hidden).then(|| {
+            div()
+                .flex()
+                .h(rems(1.5))
+                .flex_shrink_0()
+                .items_center()
+                .px_2()
+                .when(self.sidebar_hidden, |footer| {
+                    footer.child(self.render_show_sidebar(cx))
+                })
+                .when(activity_tracking, |footer| {
+                    footer.child(self.render_activity_button(cx).ml_auto())
+                })
+        });
         root.child(
             div()
                 .size_full()
-                .relative()
                 .flex()
                 .when_some(sidebar, |workspace, sidebar| {
                     workspace.child(sidebar).child(divider)
                 })
-                .child(chat)
-                .when(self.sidebar_hidden, |workspace| {
-                    workspace.child(
-                        div()
-                            .absolute()
-                            .bottom(rems(0.5))
-                            .left(rems(0.5))
-                            .child(self.render_show_sidebar(cx)),
-                    )
-                }),
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .h_full()
+                        .flex()
+                        .flex_col()
+                        .bg(palette.color(BG))
+                        .child(chat)
+                        .children(footer),
+                ),
         )
     }
 }

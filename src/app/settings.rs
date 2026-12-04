@@ -19,17 +19,19 @@ pub(super) enum SettingsSection {
     KeyBindings,
     Agents,
     Accessibility,
+    Activity,
     Advanced,
 }
 
 impl SettingsSection {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Interface,
         Self::Conversation,
         Self::Behavior,
         Self::KeyBindings,
         Self::Agents,
         Self::Accessibility,
+        Self::Activity,
         Self::Advanced,
     ];
 
@@ -42,6 +44,7 @@ impl SettingsSection {
             Self::Agents => "Agents",
             Self::Advanced => "Advanced",
             Self::Accessibility => "Accessibility",
+            Self::Activity => "Activity",
         }
     }
 
@@ -54,6 +57,7 @@ impl SettingsSection {
             Self::Agents => Icon::new(IconName::SquareTerminal),
             Self::Advanced => Icon::new(IconName::Cpu),
             Self::Accessibility => Icon::new(IconName::Eye),
+            Self::Activity => Icon::new(IconName::ChartPie),
         }
     }
 }
@@ -161,6 +165,15 @@ impl Workspace {
     }
 
     pub(super) fn open_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.open_settings_section(SettingsSection::Interface, window, cx);
+    }
+
+    pub(super) fn open_settings_section(
+        &mut self,
+        section: SettingsSection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let return_focus = window.focused(cx).map(|handle| handle.downgrade());
         let mut subscriptions = Vec::new();
         let theme = Self::choice_select(
@@ -292,7 +305,7 @@ impl Workspace {
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
         self.settings = Some(SettingsPage {
-            section: SettingsSection::Interface,
+            section,
             theme,
             font,
             text_size,
@@ -601,6 +614,7 @@ impl Workspace {
         self.set_send_key(SendKey::default(), cx);
         self.sync_composer_send_key(cx);
         self.set_notifications(true, cx);
+        self.set_activity_tracking(true, cx);
         self.set_reduced_motion(false, cx);
         self.set_claude_executable(None, cx);
         for agent in KnownAgent::ALL {
@@ -774,6 +788,53 @@ impl Workspace {
                         )),
                     palette,
                 )),
+            SettingsSection::Activity => {
+                let now = Instant::now();
+                let tracking = self.activity.enabled();
+                let toggle = setting_row(
+                    "Track active time",
+                    Switch::new("activity-tracking")
+                        .accessibility_label("Track active time")
+                        .checked(tracking)
+                        .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                            this.set_activity_tracking(*checked, cx);
+                        })),
+                    palette,
+                );
+                let status = tracking.then(|| {
+                    let label = if self.activity.is_active(now) {
+                        "Active"
+                    } else {
+                        "Idle"
+                    };
+                    setting_row("Status", label, palette)
+                });
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(settings_group(
+                        std::iter::once(toggle).chain(status).chain([
+                            setting_row(
+                                "Active time this launch",
+                                format_active_time(self.activity.this_launch(now)),
+                                palette,
+                            ),
+                            setting_row(
+                                "Total active time",
+                                format_active_time(self.activity.total(now)),
+                                palette,
+                            ),
+                        ]),
+                        palette,
+                    ))
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(palette.color(MUTED))
+                            .child("Activity pauses when the window loses focus or after one minute without input. The total is stored on this device."),
+                    )
+            }
             SettingsSection::Advanced => settings_group(
                 std::iter::once(settings_field(
                     "Web Connect address",
@@ -1198,4 +1259,12 @@ fn setting_row(label: impl IntoElement, control: impl IntoElement, palette: Pale
         .py_3()
         .child(div().min_w_0().text_color(palette.color(TEXT)).child(label))
         .child(control)
+}
+
+fn format_active_time(duration: Duration) -> String {
+    let seconds = duration.as_secs();
+    let hours = seconds / 3_600;
+    let minutes = seconds / 60 % 60;
+    let seconds = seconds % 60;
+    format!("{hours} h {minutes:02} m {seconds:02} s")
 }

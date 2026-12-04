@@ -85,7 +85,7 @@ impl Workspace {
     pub(super) fn render_show_sidebar(&self, cx: &mut Context<Self>) -> gpui_kit::Stateful<Div> {
         sidebar_action(theme::palette(cx), false)
             .id("show-sidebar")
-            .size(rems(1.75))
+            .size(rems(1.5))
             .child(Icon::new(IconName::PanelLeftOpen).size(px(14.)))
             .tooltip(|window, cx| {
                 Tooltip::new("Show sidebar")
