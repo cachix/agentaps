@@ -1003,19 +1003,54 @@ impl Workspace {
     pub(super) fn refresh_branches(&mut self, cx: &mut Context<Self>) {
         let mut changed = false;
         for project in &mut self.projects {
-            let fresh = project
-                .ssh_host
-                .clone()
-                .unwrap_or_else(|| branch(&project.path));
-            if fresh != project.branch {
-                project.branch = fresh;
-                changed = true;
-            }
+            // A sidebar sync records the updated tip when its push finishes.
+            let syncing = self
+                .sync
+                .in_progress
+                .iter()
+                .any(|(path, host)| *path == project.path && *host == project.ssh_host);
+            changed |=
+                update_project_branch(project, (!syncing).then_some(&mut self.pull_requests));
         }
         if changed {
             cx.notify();
         }
         self.sync.schedule(&self.projects);
+    }
+
+    pub(super) fn active_pull_request_project(&self, window: &Window) -> Option<usize> {
+        if !window.is_window_active() {
+            return None;
+        }
+        match self.view {
+            WorkspaceView::NewSession {
+                step: PickerStep::Agents { project_index },
+                ..
+            } => Some(project_index),
+            view => view
+                .displayed_session()
+                .map(|session| session.project_index),
+        }
+    }
+
+    pub(super) fn refresh_project_pull_request(
+        &mut self,
+        project_index: usize,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(project) = self.projects.get_mut(project_index) else {
+            return;
+        };
+        if project.ssh_host.is_some() {
+            return;
+        }
+        if update_project_branch(project, Some(&mut self.pull_requests)) {
+            cx.notify();
+        }
+        self.pull_requests.request_refresh(project);
+        self.pull_requests
+            .schedule(&self.projects, self.active_pull_request_project(window));
     }
 
     pub(super) fn start_git_sync(
@@ -1100,13 +1135,22 @@ impl Workspace {
                 } => {
                     let key = (path.clone(), host.clone());
                     self.sync.in_progress.remove(&key);
-                    if !self.sync.refresh_pending.contains(&key)
-                        && let Some(project) = self
-                            .projects
-                            .iter_mut()
-                            .find(|project| project.ssh_host == host && project.path == path)
+                    if let Some(project) = self
+                        .projects
+                        .iter_mut()
+                        .find(|project| project.ssh_host == host && project.path == path)
                     {
-                        project.sync_counts = counts;
+                        if !self.sync.refresh_pending.contains(&key) {
+                            project.sync_counts = counts;
+                        }
+                        if host.is_none()
+                            && action == crate::git_sync::SyncAction::Push
+                            && result.is_ok()
+                        {
+                            update_project_branch(project, Some(&mut self.pull_requests));
+                            self.pull_requests.request_refresh(project);
+                            self.pull_requests.schedule(&self.projects, None);
+                        }
                     }
                     self.notice = Some(match result {
                         Ok(_) => Notice::Info(match action {
@@ -1125,6 +1169,24 @@ impl Workspace {
         }
         self.refresh_pending_sync_counts(cx);
     }
+}
+
+fn update_project_branch(
+    project: &mut ProjectView,
+    requests: Option<&mut pull_requests::PullRequests>,
+) -> bool {
+    let fresh = project.ssh_host.clone().unwrap_or_else(|| {
+        branch_with(&project.path, |repo, branch| {
+            if let Some(requests) = requests {
+                requests.observe_branch(&project.path, repo, branch);
+            }
+        })
+    });
+    if fresh == project.branch {
+        return false;
+    }
+    project.branch = fresh;
+    true
 }
 
 #[cfg(test)]

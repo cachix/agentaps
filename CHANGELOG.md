@@ -11,6 +11,7 @@ Notable changes to Agentaps are recorded here.
 - Focus adjacent panes with Alt+arrows or Alt+H/J/K/L. Open a terminal directly from the project picker.
 - Hold Alt and drag a desktop pane to swap it or place it beside another pane. Alt-right-drag resizes its nearest dividers.
 - Use pane menu icons to split a view, open a local terminal, or close the pane. The usage guide covers pane commands and drag gestures.
+- Track the current branch's GitHub pull request in the desktop sidebar using the signed-in GitHub CLI. Open it from the sidebar, refresh it on demand, and share batched, rate-limited lookups across projects.
 
 ### Fixed
 

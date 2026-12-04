@@ -50,6 +50,7 @@ mod elicitation;
 mod key_bindings;
 mod mobile;
 mod notifications;
+mod pull_requests;
 mod render;
 mod sessions;
 mod settings;
@@ -551,6 +552,7 @@ struct Workspace {
     mobile_access: MobileState,
     diff: DiffState,
     sync: SyncState,
+    pull_requests: pull_requests::PullRequests,
     persistence: crate::persistence::Persistence,
     images: ImageStore,
     notice: Option<Notice>,
@@ -559,8 +561,16 @@ struct Workspace {
 }
 
 fn branch(path: &Path) -> String {
+    branch_with(path, |_, _| {})
+}
+
+fn branch_with(
+    path: &Path,
+    observe: impl FnOnce(&gix::Repository, &gix::refs::FullNameRef),
+) -> String {
     if let Ok(repo) = gix::discover(path) {
         if let Ok(Some(name)) = repo.head_name() {
+            observe(&repo, name.as_ref());
             return name.shorten().to_string();
         }
         if let Ok(id) = repo.head_id() {
@@ -1154,6 +1164,7 @@ impl Workspace {
                 last_remote_sync: Instant::now() - Duration::from_secs(30),
                 last_upstream_fetch: Instant::now() - Duration::from_secs(300),
             },
+            pull_requests: pull_requests::PullRequests::default(),
             persistence: crate::persistence::Persistence::new(migrate_config),
             images,
             notice,
@@ -1290,6 +1301,8 @@ impl Workspace {
         }
         this.restore_panes(saved_layout, window, cx);
         this.refresh_branches(cx);
+        this.pull_requests
+            .schedule(&this.projects, this.active_pull_request_project(window));
         let background_executor = cx.background_executor().clone();
         cx.spawn_in(window, async move |this, cx| {
             let mut tick_interval = Duration::from_millis(25);
@@ -1307,9 +1320,14 @@ impl Workspace {
                         any(target_os = "linux", target_os = "macos")
                     ))]
                     this.close_exited_terminals(window, cx);
+                    let active_project = this.active_pull_request_project(window);
                     if last_branch_refresh.elapsed() >= Duration::from_secs(5) {
                         last_branch_refresh = Instant::now();
                         this.refresh_branches(cx);
+                        this.pull_requests.schedule(&this.projects, active_project);
+                    }
+                    if this.pull_requests.poll(&this.projects, active_project) {
+                        cx.notify();
                     }
                     this.view.displayed_session().and_then(|session| {
                         let agent =
