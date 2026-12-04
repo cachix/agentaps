@@ -128,16 +128,19 @@ impl Persistence {
         }
         error
     }
-}
-
-impl Drop for Persistence {
-    fn drop(&mut self) {
+    pub fn finish(&mut self) {
         let (mutex, wake) = &*self.queue;
         mutex.lock().unwrap().closed = true;
         wake.notify_one();
         if let Some(worker) = self.worker.take() {
             let _ = worker.join();
         }
+    }
+}
+
+impl Drop for Persistence {
+    fn drop(&mut self) {
+        self.finish();
     }
 }
 

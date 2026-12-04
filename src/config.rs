@@ -213,6 +213,10 @@ pub struct ProjectConfig {
 
 #[derive(Serialize, Deserialize)]
 pub struct Config {
+    #[serde(default = "default_activity_tracking")]
+    pub activity_tracking: bool,
+    #[serde(default)]
+    pub active_time_ms: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) pane_layout: Option<crate::panes::Layout>,
     #[serde(default)]
@@ -328,6 +332,10 @@ fn default_notifications() -> bool {
     true
 }
 
+fn default_activity_tracking() -> bool {
+    true
+}
+
 fn known_agents_only<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<BTreeMap<KnownAgent, String>, D::Error> {
@@ -352,6 +360,8 @@ where
 impl Default for Config {
     fn default() -> Self {
         Self {
+            activity_tracking: default_activity_tracking(),
+            active_time_ms: 0,
             theme: crate::appearance::Choice::default(),
             pane_layout: None,
             projects: Vec::new(),
@@ -739,6 +749,8 @@ mod tests {
     #[test]
     fn sidebar_order_is_saved_and_old_configs_still_load() {
         let old: Config = serde_json::from_str(r#"{"projects":[]}"#).unwrap();
+        assert!(old.activity_tracking);
+        assert_eq!(old.active_time_ms, 0);
         assert!(old.sidebar_order.is_empty());
         assert!(old.nested_sidebar);
         assert_eq!(old.font_scale, 1.0);
@@ -757,6 +769,8 @@ mod tests {
         assert_eq!(old.theme_source, ThemeSource::Automatic);
 
         let config = Config {
+            activity_tracking: false,
+            active_time_ms: 85_314,
             projects: vec![],
             sidebar_order: vec![3, 1, 2],
             nested_sidebar: false,
@@ -784,6 +798,8 @@ mod tests {
         };
         let restored: Config =
             serde_json::from_slice(&serde_json::to_vec(&config).unwrap()).unwrap();
+        assert!(!restored.activity_tracking);
+        assert_eq!(restored.active_time_ms, config.active_time_ms);
         assert_eq!(restored.sidebar_order, vec![3, 1, 2]);
         assert!(!restored.nested_sidebar);
         assert_eq!(restored.sidebar_fraction, 0.32);

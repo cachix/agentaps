@@ -43,6 +43,12 @@ Assign `agentaps toggle` to a global shortcut to show or hide the running Agenta
 
 The tray or menu bar icon offers **Show / Hide Agentaps** and **Quit Agentaps**. A badge marks completed background sessions even when desktop notifications are off. Open each completed conversation or use **Acknowledge Completions** to clear the badge.
 
+## Active time
+
+The timer in the bottom-right corner of the desktop window shows active time since launch in hours and minutes. Hover to see the total across launches, or select the timer to open **Settings > Activity** for a more precise breakdown. Keyboard or pointer input starts the timer in the focused window. It pauses when the window loses focus or after one minute without input. Only the accumulated duration is saved on this device.
+
+Turn off **Track active time** in **Settings > Activity** to stop counting time and hide the timer. You can still view your recorded totals in Activity settings.
+
 ## Keyboard shortcuts
 
 Keyboard shortcuts use Cmd on macOS and Ctrl elsewhere: **N** starts a new session with the current agent, **Shift+N** picks a folder for a new session, **,** opens settings, **B** toggles the sidebar, **Shift+D** toggles the diff, and **K** searches sessions. **Ctrl+Tab** and **Ctrl+Shift+Tab** move between sessions. **1** to **9** jump to the first nine sessions in the sidebar. **=**, **-**, and **0** zoom in, out, and reset.

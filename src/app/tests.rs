@@ -631,6 +631,7 @@ fn zoom_shortcuts_and_menu_actions_change_the_font_scale(cx: &mut gpui_kit::Test
     verify_pane_resize_grab_areas(&restored, cx);
     verify_pane_gestures(&restored, cx);
     verify_diff_review(&restored, temp.path(), cx);
+    verify_activity_tracking(&restored, cx);
     #[cfg(all(
         feature = "rio-terminal",
         any(target_os = "linux", target_os = "macos")
@@ -645,6 +646,131 @@ fn zoom_shortcuts_and_menu_actions_change_the_font_scale(cx: &mut gpui_kit::Test
             std::env::remove_var(config_env);
         }
     }
+}
+
+fn verify_activity_tracking(workspace: &Entity<Workspace>, cx: &mut gpui_kit::VisualTestContext) {
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{MouseMoveEvent, WindowVisibility, point};
+
+    let active = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|_, cx| workspace.read(cx).activity.is_active(Instant::now()))
+    };
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    assert!(!active(cx), "focus alone must leave activity idle");
+
+    cx.simulate_keystrokes("left");
+    assert!(active(cx), "keyboard input must start activity");
+    cx.simulate_visibility_change(WindowVisibility::Hidden);
+    assert!(!active(cx), "hiding the window must pause activity");
+
+    cx.simulate_visibility_change(WindowVisibility::Visible);
+    cx.run_until_parked();
+    assert!(!active(cx), "showing the window must leave activity idle");
+    cx.simulate_event(MouseMoveEvent {
+        position: point(px(30.), px(40.)),
+        pressed_button: None,
+        modifiers: Default::default(),
+    });
+    assert!(active(cx), "pointer movement must start activity");
+    cx.deactivate_window();
+    assert!(!active(cx), "losing focus must pause activity");
+
+    let expected_ms = cx.update(|_, cx| {
+        workspace.update(cx, |this, _| {
+            this.persist();
+            this.persistence.wait().unwrap();
+            this.activity.total_ms(Instant::now())
+        })
+    });
+    assert_eq!(config::load().unwrap().0.active_time_ms, expected_ms);
+
+    for sidebar_hidden in [false, true] {
+        cx.update(|window, cx| {
+            workspace.update(cx, |this, cx| {
+                this.sidebar_hidden = sidebar_hidden;
+                cx.notify();
+            });
+            window.render_frame(cx);
+            let timer = window.find("workspace-activity");
+            let bounds = timer.bounds();
+            let viewport = window.viewport_size();
+            let margin = window.rem_size() / 2.;
+            assert!(timer.visible());
+            assert!(bounds.right() >= viewport.width - margin - px(1.));
+            assert!(bounds.right() <= viewport.width);
+            assert!(bounds.bottom() >= viewport.height - margin);
+            assert!(bounds.bottom() <= viewport.height);
+            assert!(bounds.top() >= workspace.read(cx).pane_area_bounds.get().bottom());
+        });
+    }
+
+    cx.update(|window, cx| {
+        window.click("workspace-activity", cx);
+        assert_eq!(
+            workspace
+                .read(cx)
+                .settings
+                .as_ref()
+                .map(|page| page.section),
+            Some(settings::SettingsSection::Activity)
+        );
+    });
+
+    cx.update(|window, _| window.activate_window());
+    cx.run_until_parked();
+    cx.simulate_keystrokes("left");
+    assert!(active(cx));
+    let click_tracking = |cx: &mut gpui_kit::VisualTestContext| {
+        let position = cx.update(|window, cx| {
+            window.render_frame(cx);
+            let toggle = window.find("activity-tracking");
+            assert!(toggle.visible(), "the tracking switch must be visible");
+            toggle.bounds().center()
+        });
+        cx.simulate_click(position, Default::default());
+        cx.run_until_parked();
+    };
+    click_tracking(cx);
+    let disabled_ms = cx.update(|_, cx| {
+        workspace.update(cx, |this, _| {
+            assert!(!this.activity.enabled());
+            this.persistence.wait().unwrap();
+            this.activity.total_ms(Instant::now())
+        })
+    });
+    let saved = config::load().unwrap().0;
+    assert!(!saved.activity_tracking);
+    assert_eq!(saved.active_time_ms, disabled_ms);
+    assert!(!active(cx));
+
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.close_settings(window, cx));
+        window.render_frame(cx);
+        assert!(window.try_find("workspace-activity").is_none());
+    });
+    cx.simulate_keystrokes("left");
+    assert!(!active(cx));
+
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            assert_eq!(this.activity.total_ms(Instant::now()), disabled_ms);
+            this.open_settings_section(settings::SettingsSection::Activity, window, cx);
+        });
+    });
+    click_tracking(cx);
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            assert!(this.activity.enabled());
+            this.close_settings(window, cx);
+        });
+        window.render_frame(cx);
+        assert!(window.find("workspace-activity").visible());
+    });
+    assert!(!active(cx), "enabling tracking must wait for fresh input");
+    cx.simulate_keystrokes("left");
+    assert!(active(cx));
 }
 
 fn verify_diff_review(
