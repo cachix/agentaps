@@ -63,6 +63,8 @@
       })();
     </script>
     <link data-trunk rel="rust" data-wasm-opt="z" data-initializer="src/initializer.js">
+    <link data-trunk rel="rust" href="mermaid/Cargo.toml" data-type="worker" data-bindgen-target="web" data-wasm-opt="z">
+    <link data-trunk rel="copy-file" href="src/mermaid-worker.js">
     <style>
       html, body { margin: 0; width: 100%; height: 100%; background: #10151c; color: #edf2f7; }
       canvas { display: block; }

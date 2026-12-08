@@ -1,4 +1,4 @@
-use super::links::{link_previews, response_link_click};
+use super::links::{conversation_markdown, response_link_click};
 use super::*;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -374,7 +374,7 @@ impl Workspace {
                             TextView::markdown((text_id, index.to_string()), entry.text.clone())
                                 .style(self.chat_text_style(cx))
                                 .selectable(true)
-                                .markdown_extensions(link_previews())
+                                .markdown_extensions(conversation_markdown())
                                 .on_link_click(response_link_click)
                                 .text_sm()
                                 .text_color(palette.color(TEXT)),
@@ -413,7 +413,7 @@ impl Workspace {
         let content = TextView::markdown((text_id, index.to_string()), display_text)
             .style(self.chat_text_style(cx))
             .selectable(true)
-            .markdown_extensions(link_previews())
+            .markdown_extensions(conversation_markdown())
             .on_link_click(response_link_click)
             .text_sm()
             .text_color(palette.color(TEXT));

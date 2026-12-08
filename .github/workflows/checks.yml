@@ -42,7 +42,7 @@ jobs:
         shell: bash
         run: |
           cargo fmt --all -- --check
-          cargo fmt --manifest-path web/Cargo.toml -- --check
+          cargo fmt --manifest-path web/Cargo.toml --all -- --check
           cargo fmt --manifest-path crates/control-protocol/Cargo.toml -- --check
           cargo fmt --manifest-path crates/gpui-kit-reqwest-compat/Cargo.toml -- --check
       - name: Check lints
@@ -77,4 +77,4 @@ jobs:
       - name: Check WASM lints
         run: |
           rustup component add clippy
-          RUSTC_BOOTSTRAP=wasm_thread cargo clippy --manifest-path web/Cargo.toml --target wasm32-unknown-unknown --locked -- -D warnings
+          RUSTC_BOOTSTRAP=wasm_thread cargo clippy --manifest-path web/Cargo.toml --workspace --target wasm32-unknown-unknown --locked -- -D warnings

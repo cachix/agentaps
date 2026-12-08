@@ -127,6 +127,8 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 mod browser;
 mod connection;
+#[path = "../../src/mermaid.rs"]
+mod mermaid;
 mod ui;
 use browser::*;
 use connection::exchange_pairing;

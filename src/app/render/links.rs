@@ -17,9 +17,12 @@ use std::{cell::RefCell, collections::HashMap, sync::LazyLock};
 #[cfg(test)]
 use gpui_kit::base::TestSupportExt as _;
 
-pub(super) fn link_previews() -> MarkdownExtensions {
-    static EXTENSIONS: LazyLock<MarkdownExtensions> =
-        LazyLock::new(|| MarkdownExtensions::default().plugin(LinkPreview));
+pub(super) fn conversation_markdown() -> MarkdownExtensions {
+    static EXTENSIONS: LazyLock<MarkdownExtensions> = LazyLock::new(|| {
+        MarkdownExtensions::default()
+            .plugin(LinkPreview)
+            .plugin(crate::mermaid::Mermaid)
+    });
     EXTENSIONS.clone()
 }
 
@@ -202,9 +205,32 @@ mod tests {
     impl Render for Conversation {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div().p_3().child(
-                TextView::markdown("message", self.0.clone()).markdown_extensions(link_previews()),
+                TextView::markdown("message", self.0.clone())
+                    .markdown_extensions(conversation_markdown()),
             )
         }
+    }
+
+    #[gpui_kit::test]
+    fn conversation_renders_a_mermaid_fence_within_the_available_width(cx: &mut TestAppContext) {
+        let message =
+            "```mermaid\nflowchart LR\nA[Start] --> B[Next] --> C[Finish]\n```".to_owned();
+        let (window, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| {
+                cx.new(|_| Conversation(message))
+            })
+            .unwrap()
+        });
+        let cx = &mut VisualTestContext::from_window(window, cx);
+        cx.simulate_resize(size(px(180.), px(260.)));
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let bounds = cx.debug_bounds("mermaid-diagram").expect("Mermaid diagram");
+        assert!(bounds.right() < px(180.));
+        assert!(bounds.size.width > px(100.));
+        assert!(bounds.size.height > px(10.));
     }
 
     #[gpui_kit::test]

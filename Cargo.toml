@@ -16,6 +16,7 @@ authors = ["Agentaps contributors"]
 homepage = "https://agentaps.dev"
 long-description = "A universal desktop UI for ACP-compatible coding harnesses running locally or over SSH."
 license-file = "LICENSE"
+resources = ["licenses/COUSINE-OFL.txt"]
 icons = ["assets/packaging/icon.png"]
 
 [package.metadata.packager.deb]
@@ -46,6 +47,7 @@ hex = "0.4"
 image = { version = "0.25.8", default-features = false, features = ["png"] }
 iroh = { version = "1.1", default-features = false, features = ["tls-ring"] }
 markdown = "1"
+merman = { version = "0.12.2", default-features = false, features = ["all-diagrams", "bundled-fonts", "layout-cytoscape", "layout-dagre", "png", "system-timing"] }
 nucleo = "0.5.0"
 notify = "7"
 qrcode = "0.14"

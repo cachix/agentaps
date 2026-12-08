@@ -20,3 +20,4 @@ sed -E "s@(__trunkInitializer\(init, '[^']+\.wasm', )[0-9]+@\1$((wasm_size))@" \
 mv dist/connect/index.html.tmp dist/connect/index.html
 mkdir -p dist/licenses
 cp ../licenses/LUCIDE-ISC-MIT.txt dist/licenses/lucide.txt
+cp ../licenses/COUSINE-OFL.txt dist/licenses/cousine.txt

@@ -310,3 +310,35 @@ export function pageHidden() {
 }
 
 export function pollDelay() { return new Promise(resolve => setTimeout(resolve, 800)); }
+let mermaidWorker;
+
+export function renderMermaid(source, dark) {
+  return new Promise((resolve, reject) => {
+    if (!mermaidWorker) {
+      const worker = new Worker(new URL('mermaid-worker.js', document.baseURI), { type: 'module' });
+      worker.addEventListener('error', () => {
+        worker.terminate();
+        mermaidWorker = undefined;
+      }, { once: true });
+      mermaidWorker = worker;
+    }
+    const worker = mermaidWorker;
+    const { port1, port2 } = new MessageChannel();
+    const finish = (png) => {
+      clearTimeout(timeout);
+      port1.close();
+      worker.removeEventListener('error', fail);
+      if (png instanceof Uint8Array) resolve(png);
+      else reject(new Error('Could not render Mermaid diagram'));
+    };
+    const fail = () => finish();
+    const timeout = setTimeout(fail, 60000);
+    port1.onmessage = ({ data }) => finish(data);
+    worker.addEventListener('error', fail);
+    try {
+      worker.postMessage({ source, dark }, [port2]);
+    } catch {
+      fail();
+    }
+  });
+}

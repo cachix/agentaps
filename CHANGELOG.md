@@ -6,6 +6,8 @@ Notable changes to Agentaps are recorded here.
 
 ### Added
 
+- Render fenced Mermaid diagrams in desktop conversations and Web Connect. Incomplete diagrams and diagrams that fail to render stay visible as code.
+
 - Press Ctrl+T to start a new desktop session. Ctrl+Shift+T toggles the session terminal, and both shortcuts can be changed in Key Bindings.
 - Press Ctrl+W to archive the current desktop session. The shortcut can be changed in Key Bindings.
 - Focus adjacent panes with Alt+arrows or Alt+H/J/K/L. Open a terminal directly from the project picker.
