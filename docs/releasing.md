@@ -147,8 +147,10 @@ Ubuntu 24.04 and 26.04 containers, checks shared-library resolution and
 wait for both installation checks before creating the draft release. GUI launch
 and terminal rendering still need desktop smoke tests on both Ubuntu versions.
 
-The local package is written to `dist/desktop/`. On a standard Linux host,
-replace `deb` with `deb,appimage` to build both Linux formats. AppImage packaging
-uses `linuxdeploy`, which does not run directly on NixOS without a compatible
-dynamic loader. CI builds it on Ubuntu. The workflow adds checksums to each
-package before uploading it.
+The local package is written to `dist/desktop/`. On a standard x86-64 Linux
+host, run `bash .github/scripts/prepare-appimage.sh` before replacing `deb`
+with `deb,appimage` to build both Linux formats. The script installs the
+AppImage launcher with the permissions required by `appimagetool`. AppImage
+packaging uses `linuxdeploy`, which does not run directly on NixOS without a
+compatible dynamic loader. CI builds it on Ubuntu. The workflow adds
+checksums to each package before uploading it.

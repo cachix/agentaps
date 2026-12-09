@@ -7,6 +7,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/desktop-builds.yml
+      - .github/scripts/prepare-appimage.sh
       - Cargo.toml
       - Cargo.lock
       - crates/**
@@ -85,6 +86,10 @@ jobs:
       - name: Install cargo-packager
         shell: bash
         run: cargo install cargo-packager --version 0.11.8 --locked
+      - name: Prepare the AppImage launcher
+        if: contains(matrix.formats, 'appimage')
+        shell: bash
+        run: bash .github/scripts/prepare-appimage.sh
       - name: Package candidate
         shell: bash
         run: cargo packager --release --target "${{ matrix.target }}" --formats "${{ matrix.formats }}" --out-dir dist/desktop
