@@ -7,7 +7,7 @@ on:
   pull_request:
     paths:
       - .github/workflows/desktop-builds.yml
-      - .github/scripts/prepare-appimage.sh
+      - .github/scripts/package-appimage.sh
       - Cargo.toml
       - Cargo.lock
       - crates/**
@@ -30,7 +30,7 @@ jobs:
         include:
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
-            formats: deb,appimage
+            formats: deb
           - runner: macos-15
             target: aarch64-apple-darwin
             formats: dmg
@@ -86,13 +86,13 @@ jobs:
       - name: Install cargo-packager
         shell: bash
         run: cargo install cargo-packager --version 0.11.8 --locked
-      - name: Prepare the AppImage launcher
-        if: contains(matrix.formats, 'appimage')
-        shell: bash
-        run: bash .github/scripts/prepare-appimage.sh
       - name: Package candidate
         shell: bash
         run: cargo packager --release --target "${{ matrix.target }}" --formats "${{ matrix.formats }}" --out-dir dist/desktop
+      - name: Package AppImage
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash .github/scripts/package-appimage.sh --target "${{ matrix.target }}" --out-dir dist/desktop
       - name: Checksum packages
         shell: bash
         working-directory: dist/desktop
