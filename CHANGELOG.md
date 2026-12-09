@@ -19,6 +19,7 @@ Notable changes to Agentaps are recorded here.
 - Let Agentaps start from the Linux development shell when the host's Mesa Vulkan drivers require a newer glibc.
 - Keep the bundled Agentaps skill out of chat messages, including when reopening sessions that recorded it as an attachment.
 - Prevent the conversation link test from failing intermittently when a copy confirmation overlaps the next link.
+- Keep Mermaid sequence diagrams from timing out in desktop development builds.
 
 ### Changed
 

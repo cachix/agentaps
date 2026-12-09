@@ -59,7 +59,7 @@ impl MarkdownPlugin for Mermaid {
             let source = source.clone();
             #[cfg(not(target_arch = "wasm32"))]
             let task = cx.background_spawn(async move {
-                decode_diagram(&crate::mermaid_render::render_png(&source, dark)?)
+                decode_diagram(&crate::mermaid_render::render_png(&source, dark).ok()?)
             });
             #[cfg(target_arch = "wasm32")]
             let task = async move {
@@ -142,9 +142,13 @@ fn decode_diagram(png: &[u8]) -> Option<DiagramImage> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::mermaid_render::render_png;
 
-    fn render_diagram(source: &str, dark: bool) -> Option<DiagramImage> {
-        decode_diagram(&crate::mermaid_render::render_png(source, dark)?)
+    fn render_diagram(source: &str, dark: bool) -> DiagramImage {
+        let png = render_png(source, dark).unwrap_or_else(|error| {
+            panic!("Mermaid rendering failed for {source:?} with dark={dark}: {error:?}")
+        });
+        decode_diagram(&png).expect("Mermaid output is a valid PNG")
     }
 
     #[test]
@@ -154,7 +158,7 @@ mod tests {
                 "flowchart LR\n  A[Start] --> B[Finish]",
                 "sequenceDiagram\n  Client->>Server: Request\n  Server-->>Client: Reply",
             ] {
-                let diagram = render_diagram(source, dark).expect("rendered Mermaid diagram");
+                let diagram = render_diagram(source, dark);
                 assert!(diagram.width > 0.0);
                 assert!(diagram.aspect_ratio > 0.0);
                 assert!(
@@ -167,10 +171,10 @@ mod tests {
                 );
             }
         }
-        assert!(render_diagram("invalid Mermaid source", false).is_none());
+        assert!(render_png("invalid Mermaid source", false).is_err());
 
-        let start = render_diagram("flowchart LR\nA[Start] --> B[Finish]", false).unwrap();
-        let ready = render_diagram("flowchart LR\nA[Ready] --> B[Finish]", false).unwrap();
+        let start = render_diagram("flowchart LR\nA[Start] --> B[Finish]", false);
+        let ready = render_diagram("flowchart LR\nA[Ready] --> B[Finish]", false);
         assert_ne!(start.image.as_bytes(0), ready.image.as_bytes(0));
     }
 
