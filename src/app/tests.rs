@@ -753,16 +753,36 @@ fn verify_activity_tracking(workspace: &Entity<Workspace>, cx: &mut gpui_kit::Vi
     cx.simulate_keystrokes("left");
     assert!(!active(cx));
 
-    cx.update(|window, cx| {
-        workspace.update(cx, |this, cx| {
+    let sidebar_fraction = cx.update(|window, cx| {
+        let original = workspace.update(cx, |this, cx| {
             assert_eq!(this.activity.total_ms(Instant::now()), disabled_ms);
-            this.open_settings_section(settings::SettingsSection::Activity, window, cx);
+            this.sidebar_hidden = false;
+            let original = this.sidebar_fraction;
+            this.sidebar_fraction = 180. / f32::from(window.viewport_size().width);
+            cx.notify();
+            original
         });
+        window.render_frame(cx);
+        let clock = window.find("sidebar-activity");
+        assert!(clock.visible());
+        assert!(clock.bounds().right() <= px(180.));
+        window.click("sidebar-activity", cx);
+        assert_eq!(
+            workspace
+                .read(cx)
+                .settings
+                .as_ref()
+                .map(|page| page.section),
+            Some(settings::SettingsSection::Activity)
+        );
+        original
     });
     click_tracking(cx);
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| {
             assert!(this.activity.enabled());
+            this.sidebar_hidden = true;
+            this.sidebar_fraction = sidebar_fraction;
             this.close_settings(window, cx);
         });
         window.render_frame(cx);
