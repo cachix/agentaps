@@ -126,7 +126,10 @@ jobs:
     steps:
       - name: Install Ubuntu 26.04 build libraries
         run: |
-          apt-get update
+          apt-get --error-on=any update || {
+            sleep 30
+            apt-get --error-on=any update
+          }
           apt-get install -y ca-certificates curl git sudo python3 xz-utils \
             build-essential cmake pkg-config \
             libfontconfig-dev libfreetype6-dev \
@@ -177,7 +180,10 @@ jobs:
           docker run --rm -i --env DEBIAN_FRONTEND=noninteractive \
             --volume "$GITHUB_WORKSPACE/dist/desktop:/packages:ro" \
             ubuntu:26.04 bash -euo pipefail <<'SH'
-          apt-get update
+          apt-get --error-on=any update || {
+            sleep 30
+            apt-get --error-on=any update
+          }
           cd /packages
           sha256sum --check -- *.sha256
           apt-get install -y ./*_ubuntu26.04_amd64.deb

@@ -17,6 +17,8 @@ mod git_sync;
 mod images;
 #[cfg(all(target_os = "linux", target_env = "gnu"))]
 mod memory;
+mod mermaid;
+mod mermaid_render;
 mod mobile;
 mod panes;
 mod persistence;
