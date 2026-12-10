@@ -38,6 +38,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod activity;
 mod agent;
 mod attachments;
 mod clone;
@@ -528,6 +529,7 @@ struct Workspace {
     web_connect_url: Option<String>,
     theme_source: ThemeSource,
     settings: Option<settings::SettingsPage>,
+    activity: activity::Activity,
     session_composers: HashMap<u64, Entity<TextareaState>>,
     #[cfg(all(
         feature = "rio-terminal",
@@ -960,6 +962,11 @@ impl Workspace {
                 Some(Notice::Error(format!("Could not load config: {error}"))),
             ),
         };
+        // Avoid overwriting an unreadable config just because activity was recorded.
+        let activity = activity::Activity::new(
+            config.activity_tracking,
+            notice.is_none().then_some(config.active_time_ms),
+        );
         let images = ImageStore::open();
         images.remove_unused(&config);
         let next_agent_id = config
@@ -1155,6 +1162,7 @@ impl Workspace {
                 last_upstream_fetch: Instant::now() - Duration::from_secs(300),
             },
             persistence: crate::persistence::Persistence::new(migrate_config),
+            activity,
             images,
             notice,
             zoom_notice_generation: 0,
@@ -1172,6 +1180,7 @@ impl Workspace {
         this.sync_composer_send_key(cx);
         this._subscriptions
             .push(cx.observe_window_activation(window, |this, window, cx| {
+                this.pause_activity_if_inactive(window, cx);
                 if !window.is_window_active() {
                     this.cancel_pane_gesture(cx);
                 }
@@ -1182,6 +1191,7 @@ impl Workspace {
             .push(cx.intercept_keystrokes(move |event, window, cx| {
                 if window.window_handle() == shortcut_window {
                     let _ = shortcut_workspace.update(cx, |this, cx| {
+                        this.record_activity(window, cx);
                         if event.keystroke.key == "escape" && this.cancel_pane_gesture(cx) {
                             cx.stop_propagation();
                         } else {
@@ -1190,6 +1200,15 @@ impl Workspace {
                     });
                 }
             }));
+        this._subscriptions
+            .push(cx.observe_window_visibility(window, |this, _, window, cx| {
+                this.pause_activity_if_inactive(window, cx);
+            }));
+        this._subscriptions.push(cx.on_app_quit(|this, _| {
+            this.save_on_exit();
+            this.persistence.finish();
+            std::future::ready(())
+        }));
         let picker_input = this.picker.input.clone();
         this.subscribe_picker(&picker_input, window, cx);
         let clone_name = this.picker.clone.name.clone();
@@ -1293,12 +1312,17 @@ impl Workspace {
         let background_executor = cx.background_executor().clone();
         cx.spawn_in(window, async move |this, cx| {
             let mut tick_interval = Duration::from_millis(25);
+            let mut last_activity_poll = Instant::now();
             let mut last_branch_refresh = Instant::now();
             let mut fast_poll_session = None;
             let mut fast_poll_started = Instant::now();
             loop {
                 background_executor.timer(tick_interval).await;
                 let Ok(connecting_session) = this.update_in(cx, |this, window, cx| {
+                    if last_activity_poll.elapsed() >= Duration::from_secs(1) {
+                        last_activity_poll = Instant::now();
+                        this.poll_activity(window, cx);
+                    }
                     this.poll_events(window, cx);
                     this.poll_sync_counts(cx);
                     this.tick_panes(window, cx);
@@ -1370,11 +1394,15 @@ impl Workspace {
             web_connect_url: self.web_connect_url.clone(),
             theme_source: self.theme_source,
             pane_layout: Some(self.saved_pane_layout()),
+            activity_tracking: self.activity.enabled(),
+            active_time_ms: self.activity.total_ms(Instant::now()),
         }
     }
 
     fn persist(&mut self) {
-        self.persistence.submit(self.config());
+        let config = self.config();
+        self.activity.checkpoint(config.active_time_ms);
+        self.persistence.submit(config);
     }
 
     fn dismiss_notice(&mut self, cx: &mut Context<Self>) {
@@ -2634,9 +2662,7 @@ impl Workspace {
 
 impl Drop for Workspace {
     fn drop(&mut self) {
-        if self.persistence.dirty {
-            self.persistence.submit(self.config());
-        }
+        self.save_on_exit();
     }
 }
 

@@ -14,6 +14,7 @@ gpui_kit::assets::icon_assets!(
         Mic,
         CircleStop,
         ListFilter,
+        Clock,
         LogIn,
         Pencil,
         RotateCcw,

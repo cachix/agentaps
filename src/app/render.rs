@@ -479,12 +479,16 @@ impl Render for Workspace {
         ))]
         self.sync_terminals(cx);
         let palette = theme::palette(cx);
+        let activity_tracking = self.activity.enabled();
         let root = div()
             .track_focus(&self.workspace_focus)
             .relative()
             .size_full()
             .flex()
             .bg(palette.color(BG))
+            .when(activity_tracking, |root| {
+                root.child(Self::activity_pointer_listener(cx))
+            })
             .on_action(cx.listener(Self::quick_open))
             .on_action(cx.listener(Self::new_session))
             .on_action(cx.listener(Self::archive_session))
