@@ -111,6 +111,21 @@ impl Activity {
         )
     }
 
+    pub(super) fn details(&self, now: Instant) -> String {
+        let status = match (self.enabled, self.is_active(now)) {
+            (false, _) => "Tracking off",
+            (true, false) => "Idle",
+            (true, true) => "Active",
+        };
+        let (launch, total) = self.minutes(now);
+        let duration = |minutes: u64| format!("{} h {} m", minutes / 60, minutes % 60);
+        format!(
+            "Active time this launch {} · Total {} · {status}",
+            duration(launch),
+            duration(total)
+        )
+    }
+
     fn checkpoint_due(&self, now: Instant) -> bool {
         self.checkpoint_ms.is_some_and(|saved| {
             let unsaved = self.total_ms(now).saturating_sub(saved);

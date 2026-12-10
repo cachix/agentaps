@@ -73,15 +73,9 @@ impl Workspace {
     fn render_activity_button(&self, cx: &mut Context<Self>) -> Button {
         let now = Instant::now();
         let active = self.activity.is_active(now);
-        let status = if active { "Active" } else { "Idle" };
-        let (launch, total) = self.activity.minutes(now);
+        let (launch, _) = self.activity.minutes(now);
         let clock = format!("{}:{:02}", launch / 60, launch % 60);
-        let duration = |minutes: u64| format!("{} h {} m", minutes / 60, minutes % 60);
-        let details = format!(
-            "Active time this launch {} · Total {} · {status}",
-            duration(launch),
-            duration(total)
-        );
+        let details = self.activity.details(now);
         let palette = theme::palette(cx);
         Button::new("workspace-activity")
             .ghost()

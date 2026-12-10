@@ -766,6 +766,12 @@ fn verify_activity_tracking(workspace: &Entity<Workspace>, cx: &mut gpui_kit::Vi
         let clock = window.find("sidebar-activity");
         assert!(clock.visible());
         assert!(clock.bounds().right() <= px(180.));
+        let label = clock
+            .label()
+            .expect("the clock announces its activity stats");
+        assert!(label.starts_with("Activity. Active time this launch "));
+        assert!(label.contains(" · Total "));
+        assert!(label.ends_with(" · Tracking off"));
         window.click("sidebar-activity", cx);
         assert_eq!(
             workspace

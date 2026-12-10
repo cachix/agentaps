@@ -47,7 +47,7 @@ The tray or menu bar icon offers **Show / Hide Agentaps** and **Quit Agentaps**.
 
 The timer in the bottom-right corner of the desktop window shows active time since launch in hours and minutes. Hover to see the total across launches, or select the timer to open **Settings > Activity** for a more precise breakdown. Keyboard or pointer input starts the timer in the focused window. It pauses when the window loses focus or after one minute without input. Only the accumulated duration is saved on this device.
 
-Turn off **Track active time** in **Settings > Activity** to stop counting time and hide the timer. You can still view your recorded totals from the clock beside **Mobile Access** in the sidebar.
+Turn off **Track active time** in **Settings > Activity** to stop counting time and hide the timer. Hover over the clock beside **Mobile Access** in the sidebar to see your totals and tracking status, or select it to open Activity settings.
 
 ## Keyboard shortcuts
 

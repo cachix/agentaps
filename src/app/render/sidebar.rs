@@ -722,6 +722,7 @@ impl Workspace {
         let viewport_width = f32::from(window.viewport_size().width);
         let sidebar_width = (viewport_width * self.sidebar_fraction).max(180.);
         let show_new_label = sidebar_width >= f32::from(window.rem_size()) * 14.;
+        let activity_details = self.activity.details(Instant::now());
         let filter_view = cx.entity().clone();
         div()
             .w(px(sidebar_width))
@@ -891,8 +892,8 @@ impl Workspace {
                                     .size(rems(1.75))
                                     .text_color(palette.color(MUTED))
                                     .icon(gpui_kit::assets::IconName::Clock)
-                                    .accessibility_label("Activity")
-                                    .tooltip("Activity")
+                                    .accessibility_label(format!("Activity. {activity_details}"))
+                                    .tooltip(activity_details)
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.open_settings_section(
                                             settings::SettingsSection::Activity,
