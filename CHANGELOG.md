@@ -6,6 +6,7 @@ Notable changes to Agentaps are recorded here.
 
 ### Added
 
+- Show the Discord server member count beside the invite button on the website.
 - Render fenced Mermaid diagrams in desktop conversations and Web Connect. Incomplete diagrams and diagrams that fail to render stay visible as code.
 - See active time beside Mobile Access when the desktop sidebar has room. Hover over the clock for totals and tracking status, or select it to open Activity settings and turn tracking off. The timer pauses when the window loses focus or after one minute without input.
 
