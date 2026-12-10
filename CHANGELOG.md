@@ -27,6 +27,7 @@ Notable changes to Agentaps are recorded here.
 
 ### Changed
 
+- Group consecutive thoughts under one heading with a count in desktop conversations and Web Connect. Expand the desktop group to read all its thoughts.
 - Settings fill the available width. On small windows, choose a section at the top. Back returns focus to the previous control.
 - Show folder icons beside project names and label workspace actions with icons in session, pane, and terminal controls. Session menu rows use even spacing. The token count and Reset context have aligned icons and labels.
 - Website fallback downloads and release labels point to Agentaps 0.8.0 installers.

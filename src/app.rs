@@ -430,6 +430,11 @@ impl Render for SidebarResize {
 enum ChatRowKind {
     Empty,
     Message(usize),
+    Thoughts {
+        start: usize,
+        end: usize,
+        count: usize,
+    },
     Tools(usize, usize),
     Queued(usize),
     Permission(usize),

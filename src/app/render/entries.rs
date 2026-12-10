@@ -55,21 +55,40 @@ fn chat_rows(
                 });
             }
             index = end;
+        } else if entry.role == Role::Thought {
+            let start = index;
+            let expanded =
+                thoughts_expanded != toggled_thought_rows.contains(&(agent.config.id, start));
+            expanded.hash(&mut hasher);
+            let mut count = 0;
+            let mut end = start;
+            while let Some(thought) = agent
+                .messages
+                .get(index)
+                .filter(|entry| entry.role == Role::Thought)
+            {
+                index += 1;
+                if thought.text.is_empty() && thought.images.is_empty() {
+                    continue;
+                }
+                end = index;
+                count += 1;
+                if expanded {
+                    text_signature(&thought.text, &mut hasher);
+                    thought.images.hash(&mut hasher);
+                }
+            }
+            if count > 0 {
+                rows.push(ChatRow {
+                    kind: ChatRowKind::Thoughts { start, end, count },
+                    signature: hasher.finish(),
+                });
+            }
         } else {
             if !entry.text.is_empty() || !entry.images.is_empty() {
                 (entry.role as u8).hash(&mut hasher);
-                if entry.role == Role::Thought {
-                    let expanded = thoughts_expanded
-                        != toggled_thought_rows.contains(&(agent.config.id, index));
-                    expanded.hash(&mut hasher);
-                    if expanded {
-                        text_signature(&entry.text, &mut hasher);
-                        entry.images.hash(&mut hasher);
-                    }
-                } else {
-                    text_signature(&entry.text, &mut hasher);
-                    entry.images.hash(&mut hasher);
-                }
+                text_signature(&entry.text, &mut hasher);
+                entry.images.hash(&mut hasher);
                 rows.push(ChatRow {
                     kind: ChatRowKind::Message(index),
                     signature: hasher.finish(),
@@ -206,6 +225,9 @@ impl Workspace {
             ChatRowKind::Tools(start, end) => {
                 self.render_tool_group(agent, start, end, self.chat_text_style(cx), window, cx)
             }
+            ChatRowKind::Thoughts { start, end, count } => {
+                self.render_thought_group(agent, start..end, count, cx)
+            }
             ChatRowKind::Message(index) => {
                 self.render_message(agent, project_index, agent_index, index, window, cx)
             }
@@ -323,15 +345,26 @@ impl Workspace {
         }
     }
 
-    fn render_thought(&self, agent: &AgentView, index: usize, cx: &mut Context<Self>) -> Div {
+    fn render_thought_group(
+        &self,
+        agent: &AgentView,
+        thoughts: Range<usize>,
+        count: usize,
+        cx: &mut Context<Self>,
+    ) -> Div {
         let palette = theme::palette(cx);
-        let key = (agent.config.id, index);
+        let key = (agent.config.id, thoughts.start);
         let expanded = self.conversation.thoughts_expanded
             != self.conversation.toggled_thought_rows.contains(&key);
+        let label = if count == 1 {
+            "Thought".to_owned()
+        } else {
+            format!("{count} thoughts")
+        };
         let row_id: gpui_kit::ElementId = ("thought-row", agent.config.id).into();
         let mut row = div().max_w(px(900.)).min_w(px(0.)).py_1().child(
             div()
-                .id((row_id, index.to_string()))
+                .id((row_id, thoughts.start.to_string()))
                 .cursor_pointer()
                 .flex()
                 .items_center()
@@ -345,7 +378,7 @@ impl Workspace {
                         .text_color(palette.color(STATUS_WORKING))
                         .flex_shrink_0(),
                 )
-                .child("Thought")
+                .child(label)
                 .child(div().text_xs().child(if expanded { "⌄" } else { "›" }))
                 .on_click(self.pane_listener(cx, move |this, _, _, cx| {
                     if !this.conversation.toggled_thought_rows.insert(key) {
@@ -356,7 +389,7 @@ impl Workspace {
         );
         if expanded {
             let text_id: gpui_kit::ElementId = ("thought-detail", agent.config.id).into();
-            let entry = &agent.messages[index];
+            let text_style = self.chat_text_style(cx);
             row = row.child(
                 div()
                     .ml(px(CHAT_CONTENT_INSET))
@@ -365,21 +398,37 @@ impl Workspace {
                     .pr_2()
                     .rounded_md()
                     .bg(palette.color(SURFACE))
-                    .children(self.render_images(
-                        format!("thought-images-{}-{index}", agent.config.id),
-                        &entry.images,
-                    ))
-                    .when(!entry.text.is_empty(), |details| {
-                        details.child(
-                            TextView::markdown((text_id, index.to_string()), entry.text.clone())
-                                .style(self.chat_text_style(cx))
-                                .selectable(true)
-                                .markdown_extensions(conversation_markdown())
-                                .on_link_click(response_link_click)
-                                .text_sm()
-                                .text_color(palette.color(TEXT)),
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .children(thoughts.filter_map(|index| {
+                        let entry = &agent.messages[index];
+                        if entry.text.is_empty() && entry.images.is_empty() {
+                            return None;
+                        }
+                        Some(
+                            div()
+                                .min_w(px(0.))
+                                .children(self.render_images(
+                                    format!("thought-images-{}-{index}", agent.config.id),
+                                    &entry.images,
+                                ))
+                                .when(!entry.text.is_empty(), |details| {
+                                    details.child(
+                                        TextView::markdown(
+                                            (text_id.clone(), index.to_string()),
+                                            entry.text.clone(),
+                                        )
+                                        .style(text_style.clone())
+                                        .selectable(true)
+                                        .markdown_extensions(conversation_markdown())
+                                        .on_link_click(response_link_click)
+                                        .text_sm()
+                                        .text_color(palette.color(TEXT)),
+                                    )
+                                }),
                         )
-                    }),
+                    })),
             );
         }
         row
@@ -396,9 +445,6 @@ impl Workspace {
     ) -> Div {
         let palette = theme::palette(cx);
         let entry = &agent.messages[index];
-        if entry.role == Role::Thought {
-            return self.render_thought(agent, index, cx);
-        }
         let shell = (entry.role == Role::User)
             .then(|| shell_command_in_message(&entry.text))
             .flatten();
@@ -980,23 +1026,59 @@ mod tests {
     }
 
     #[test]
+    fn chat_rows_group_consecutive_thoughts_around_tools_and_replies() {
+        let mut agent = agent();
+        agent.log(Role::Thought, "");
+        agent.log(Role::Thought, "Consider the options");
+        agent.log(Role::Thought, "Check the details");
+        agent.log(Role::Tool, "Read file");
+        agent.log(Role::Thought, "Review the result");
+        agent.log(Role::Agent, "Answer");
+        agent.log(Role::Thought, "");
+        let empty = HashSet::new();
+        let rows = chat_rows(&agent, &empty, &empty, &empty, &empty, false, true);
+        assert_eq!(
+            rows.iter().map(|row| row.kind).collect::<Vec<_>>(),
+            [
+                ChatRowKind::Thoughts {
+                    start: 0,
+                    end: 3,
+                    count: 2,
+                },
+                ChatRowKind::Tools(3, 4),
+                ChatRowKind::Thoughts {
+                    start: 4,
+                    end: 5,
+                    count: 1,
+                },
+                ChatRowKind::Message(5),
+            ]
+        );
+    }
+
+    #[test]
     fn thought_disclosure_remeasures_only_when_visible_content_changes() {
         let mut agent = agent();
         agent.log(Role::Thought, "Consider the options");
-        agent.log(Role::Agent, "Answer");
         let empty = HashSet::new();
+        let single = chat_rows(&agent, &empty, &empty, &empty, &empty, false, true);
+        agent.log(Role::Thought, "");
         let collapsed = chat_rows(&agent, &empty, &empty, &empty, &empty, false, true);
-        agent.messages[0].text.push_str(" before replying");
+        assert_eq!(changed_row_range(&single, &collapsed), None);
+        agent.messages[1].text.push_str("Check the details");
+        let grouped = chat_rows(&agent, &empty, &empty, &empty, &empty, false, true);
+        assert_eq!(changed_row_range(&collapsed, &grouped), Some((0..1, 1)));
+        agent.messages[1].text.push_str(" before replying");
         let streaming = chat_rows(&agent, &empty, &empty, &empty, &empty, false, true);
-        assert_eq!(changed_row_range(&collapsed, &streaming), None);
+        assert_eq!(changed_row_range(&grouped, &streaming), None);
 
         let expanded = HashSet::from([(agent.config.id, 0)]);
         let visible = chat_rows(&agent, &empty, &empty, &empty, &expanded, false, true);
         assert_eq!(changed_row_range(&streaming, &visible), Some((0..1, 1)));
-        agent.messages[0].text.push('.');
+        agent.messages[1].text.push('.');
         let updated = chat_rows(&agent, &empty, &empty, &empty, &expanded, false, true);
         assert_eq!(changed_row_range(&visible, &updated), Some((0..1, 1)));
-        agent.messages[0].images.push(ChatImage {
+        agent.messages[1].images.push(ChatImage {
             mime_type: "image/png".into(),
             sha256: "thought-image".into(),
         });
@@ -1007,7 +1089,7 @@ mod tests {
 
         agent.config.id += 1;
         let other_session = chat_rows(&agent, &empty, &empty, &empty, &expanded, false, true);
-        assert_eq!(other_session[0].signature, collapsed[0].signature);
+        assert_eq!(changed_row_range(&closed, &other_session), None);
     }
 
     #[test]

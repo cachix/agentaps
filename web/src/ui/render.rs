@@ -383,20 +383,24 @@ impl MobileView {
                         .child("Showing the latest 100 messages"),
                 );
             }
-            for (index, message) in agent.messages.iter().enumerate() {
+            let text_id: gpui_kit::ElementId = ("mobile-message", agent.id).into();
+            let text_style = TextViewStyle {
+                paragraph_gap: rems(0.25),
+                highlight_theme: cx.theme().highlight_theme.clone(),
+                is_dark: true,
+                ..Default::default()
+            };
+            let mut next_index = 0;
+            for messages in agent
+                .messages
+                .chunk_by(|a, b| a.role == "thought" && b.role == "thought")
+            {
+                let index = next_index;
+                next_index += messages.len();
+                let message = &messages[0];
                 let is_user = message.role == "user";
                 let is_agent = message.role == "agent";
-                let is_context_reset = message.role == "contextreset";
-                let label = match message.role.as_str() {
-                    "user" => "You",
-                    "agent" => agent.name.as_str(),
-                    "thought" => "Thought",
-                    "tool" => "Tool",
-                    "system" => "System",
-                    "contextreset" => "Context reset",
-                    _ => "Update",
-                };
-                if is_context_reset {
+                if message.role == "contextreset" {
                     conversation = conversation.child(
                         div()
                             .id(("message", index))
@@ -410,19 +414,22 @@ impl MobileView {
                     );
                     continue;
                 }
-                let text_id: gpui_kit::ElementId = ("mobile-message", agent.id).into();
-                let content =
-                    TextView::markdown((text_id, index.to_string()), message.text.clone())
-                        .markdown_extensions(CONVERSATION_MARKDOWN.clone())
-                        .style(TextViewStyle {
-                            paragraph_gap: rems(0.25),
-                            highlight_theme: cx.theme().highlight_theme.clone(),
-                            is_dark: true,
-                            ..Default::default()
-                        })
-                        .selectable(true)
-                        .text_sm()
-                        .text_color(rgb(TEXT));
+                let entries = messages
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, message)| message.role != "thought" || !message.text.is_empty());
+                let label = match message.role.as_str() {
+                    "user" => "You".to_owned(),
+                    "agent" => agent.name.clone(),
+                    "thought" => match entries.clone().count() {
+                        0 => continue,
+                        1 => "Thought".to_owned(),
+                        count => format!("{count} thoughts"),
+                    },
+                    "tool" => "Tool".to_owned(),
+                    "system" => "System".to_owned(),
+                    _ => "Update".to_owned(),
+                };
                 conversation = conversation.child(
                     div()
                         .id(("message", index))
@@ -454,9 +461,27 @@ impl MobileView {
                                         } else {
                                             MUTED
                                         }))
-                                        .child(label.to_owned()),
+                                        .child(label),
                                 )
-                                .child(div().min_w(px(0.)).whitespace_normal().child(content)),
+                                .child(
+                                    div()
+                                        .flex()
+                                        .flex_col()
+                                        .min_w(px(0.))
+                                        .gap_2()
+                                        .whitespace_normal()
+                                        .children(entries.map(|(offset, entry)| {
+                                            TextView::markdown(
+                                                (text_id.clone(), (index + offset).to_string()),
+                                                entry.text.clone(),
+                                            )
+                                            .markdown_extensions(CONVERSATION_MARKDOWN.clone())
+                                            .style(text_style.clone())
+                                            .selectable(true)
+                                            .text_sm()
+                                            .text_color(rgb(TEXT))
+                                        })),
+                                ),
                         ),
                 );
             }
