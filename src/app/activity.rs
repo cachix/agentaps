@@ -209,7 +209,7 @@ impl Workspace {
     fn notify_activity(&self, footer_changed: bool, cx: &mut Context<Self>) {
         let visible = match &self.settings {
             Some(page) => page.section == SettingsSection::Activity,
-            None => footer_changed,
+            None => footer_changed && !self.sidebar_hidden,
         };
         if visible {
             cx.notify();

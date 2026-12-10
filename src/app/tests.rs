@@ -686,28 +686,31 @@ fn verify_activity_tracking(workspace: &Entity<Workspace>, cx: &mut gpui_kit::Vi
     });
     assert_eq!(config::load().unwrap().0.active_time_ms, expected_ms);
 
-    for sidebar_hidden in [false, true] {
+    let original_sidebar = cx.update(|_, cx| {
+        let this = workspace.read(cx);
+        (this.sidebar_hidden, this.sidebar_fraction)
+    });
+    for (sidebar_width, show_time) in [(180., false), (320., true)] {
         cx.update(|window, cx| {
             workspace.update(cx, |this, cx| {
-                this.sidebar_hidden = sidebar_hidden;
+                this.sidebar_hidden = false;
+                this.sidebar_fraction = sidebar_width / f32::from(window.viewport_size().width);
                 cx.notify();
             });
             window.render_frame(cx);
-            let timer = window.find("workspace-activity");
-            let bounds = timer.bounds();
-            let viewport = window.viewport_size();
-            let margin = window.rem_size() / 2.;
-            assert!(timer.visible());
-            assert!(bounds.right() >= viewport.width - margin - px(1.));
-            assert!(bounds.right() <= viewport.width);
-            assert!(bounds.bottom() >= viewport.height - margin);
-            assert!(bounds.bottom() <= viewport.height);
-            assert!(bounds.top() >= workspace.read(cx).pane_area_bounds.get().bottom());
+            let clock = window.find("sidebar-activity");
+            assert!(clock.visible());
+            assert!(clock.bounds().right() <= px(sidebar_width + 1.));
+            assert_eq!(
+                clock.bounds().size.width > window.rem_size() * 2.,
+                show_time
+            );
+            assert!(window.try_find("workspace-activity").is_none());
         });
     }
 
     cx.update(|window, cx| {
-        window.click("workspace-activity", cx);
+        window.click("sidebar-activity", cx);
         assert_eq!(
             workspace
                 .read(cx)
@@ -747,25 +750,19 @@ fn verify_activity_tracking(workspace: &Entity<Workspace>, cx: &mut gpui_kit::Vi
 
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| this.close_settings(window, cx));
-        window.render_frame(cx);
-        assert!(window.try_find("workspace-activity").is_none());
     });
     cx.simulate_keystrokes("left");
     assert!(!active(cx));
 
-    let sidebar_fraction = cx.update(|window, cx| {
-        let original = workspace.update(cx, |this, cx| {
-            assert_eq!(this.activity.total_ms(Instant::now()), disabled_ms);
-            this.sidebar_hidden = false;
-            let original = this.sidebar_fraction;
-            this.sidebar_fraction = 180. / f32::from(window.viewport_size().width);
-            cx.notify();
-            original
-        });
+    cx.update(|window, cx| {
+        assert_eq!(
+            workspace.read(cx).activity.total_ms(Instant::now()),
+            disabled_ms
+        );
         window.render_frame(cx);
         let clock = window.find("sidebar-activity");
         assert!(clock.visible());
-        assert!(clock.bounds().right() <= px(180.));
+        assert!(clock.bounds().size.width <= window.rem_size() * 2.);
         let label = clock
             .label()
             .expect("the clock announces its activity stats");
@@ -781,18 +778,20 @@ fn verify_activity_tracking(workspace: &Entity<Workspace>, cx: &mut gpui_kit::Vi
                 .map(|page| page.section),
             Some(settings::SettingsSection::Activity)
         );
-        original
     });
     click_tracking(cx);
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| {
             assert!(this.activity.enabled());
-            this.sidebar_hidden = true;
-            this.sidebar_fraction = sidebar_fraction;
             this.close_settings(window, cx);
         });
         window.render_frame(cx);
-        assert!(window.find("workspace-activity").visible());
+        let clock = window.find("sidebar-activity");
+        assert!(clock.bounds().size.width > window.rem_size() * 2.);
+        workspace.update(cx, |this, cx| {
+            (this.sidebar_hidden, this.sidebar_fraction) = original_sidebar;
+            cx.notify();
+        });
     });
     assert!(!active(cx), "enabling tracking must wait for fresh input");
     cx.simulate_keystrokes("left");

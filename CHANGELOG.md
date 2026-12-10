@@ -6,8 +6,7 @@ Notable changes to Agentaps are recorded here.
 
 ### Added
 
-- See active desktop time in the bottom-right corner of the main window. Hover for the total across launches, or select the timer to open Settings > Activity. The timer pauses when the window loses focus or after one minute without input. Turn off tracking in Activity settings to stop counting time and hide the timer.
-- Hover over the clock beside Mobile Access to see active-time totals and tracking status. Select it to open Activity settings, even when tracking is off.
+- See active time beside Mobile Access when the desktop sidebar has room. Hover over the clock for totals and tracking status, or select it to open Activity settings and turn tracking off. The timer pauses when the window loses focus or after one minute without input.
 - Press Ctrl+T to start a new desktop session. Ctrl+Shift+T toggles the session terminal, and both shortcuts can be changed in Key Bindings.
 - Press Ctrl+W to archive the current desktop session. The shortcut can be changed in Key Bindings.
 - Focus adjacent panes with Alt+arrows or Alt+H/J/K/L. Open a terminal directly from the project picker.

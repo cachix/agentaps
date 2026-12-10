@@ -85,7 +85,7 @@ impl Workspace {
     pub(super) fn render_show_sidebar(&self, cx: &mut Context<Self>) -> gpui_kit::Stateful<Div> {
         sidebar_action(theme::palette(cx), false)
             .id("show-sidebar")
-            .size(rems(1.5))
+            .size(rems(1.75))
             .child(Icon::new(IconName::PanelLeftOpen).size(px(14.)))
             .tooltip(|window, cx| {
                 Tooltip::new("Show sidebar")
@@ -721,8 +721,14 @@ impl Workspace {
         }
         let viewport_width = f32::from(window.viewport_size().width);
         let sidebar_width = (viewport_width * self.sidebar_fraction).max(180.);
-        let show_new_label = sidebar_width >= f32::from(window.rem_size()) * 14.;
-        let activity_details = self.activity.details(Instant::now());
+        let width_in_rems = sidebar_width / f32::from(window.rem_size());
+        let show_new_label = width_in_rems >= 14.;
+        let now = Instant::now();
+        let activity_details = self.activity.details(now);
+        let activity_time = (self.activity.enabled() && width_in_rems >= 15.).then(|| {
+            let (minutes, _) = self.activity.minutes(now);
+            format!("{}:{:02}", minutes / 60, minutes % 60)
+        });
         let filter_view = cx.entity().clone();
         div()
             .w(px(sidebar_width))
@@ -892,6 +898,9 @@ impl Workspace {
                                     .size(rems(1.75))
                                     .text_color(palette.color(MUTED))
                                     .icon(gpui_kit::assets::IconName::Clock)
+                                    .when_some(activity_time, |button, time| {
+                                        button.w(rems(3.75)).label(time)
+                                    })
                                     .accessibility_label(format!("Activity. {activity_details}"))
                                     .tooltip(activity_details)
                                     .on_click(cx.listener(|this, _, window, cx| {
