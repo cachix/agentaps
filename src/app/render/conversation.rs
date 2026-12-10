@@ -1281,8 +1281,7 @@ impl Workspace {
         )
     }
 
-    /// Model, effort and context usage, shown under the composer. Only the
-    /// options the agent reports are shown.
+    /// Model, effort and context controls shown under the composer.
     fn render_session_settings(
         &self,
         project_index: usize,
@@ -1407,26 +1406,45 @@ impl Workspace {
                     }),
             );
         }
-        if let Some((used, size)) = agent.context
-            && size > 0
-        {
-            let percent = ((used as f64 / size as f64) * 100.).clamp(0., 100.) as f32;
-            let color = if percent >= 85. {
-                STATUS_ERROR
-            } else if percent >= 60. {
-                STATUS_WORKING
-            } else {
-                STATUS_DONE
-            };
-            let usage = format!(
-                "{} of {} tokens used",
-                compact_tokens(used),
-                compact_tokens(size)
+        let context = agent.context.filter(|&(_, size)| size > 0);
+        let supports_compaction = agent.supports_compaction();
+        if context.is_some() || supports_compaction {
+            let percent = context
+                .map(|(used, size)| ((used as f64 / size as f64) * 100.).clamp(0., 100.) as f32);
+            let label = percent.map_or_else(
+                || "Context".to_owned(),
+                |percent| format!("{}%", percent.floor() as u32),
             );
-            let can_reset = used > 0
+            let progress = percent.filter(|_| !compact).map(|percent| {
+                let color = if percent >= 85. {
+                    STATUS_ERROR
+                } else if percent >= 60. {
+                    STATUS_WORKING
+                } else {
+                    STATUS_DONE
+                };
+                Progress::new(format!("context-progress-{}", agent.config.id))
+                    .value(percent)
+                    .color(palette.color(color))
+                    .accessibility_label("Context usage")
+                    .w(px(48.))
+                    .h(px(6.))
+            });
+            let usage = context.map_or_else(
+                || "Context usage unavailable".to_owned(),
+                |(used, size)| {
+                    format!(
+                        "{} of {} tokens used",
+                        compact_tokens(used),
+                        compact_tokens(size)
+                    )
+                },
+            );
+            let can_reset = context.is_some_and(|(used, _)| used > 0)
                 && !agent.active_work
                 && !agent.setting_pending()
                 && agent.status != Status::Connecting;
+            let can_compact = agent.can_compact_context();
             let pane_id = self.pane_id;
             let agent_id = agent.config.id;
             let view = cx.entity().clone();
@@ -1440,31 +1458,37 @@ impl Workspace {
                             .flex()
                             .items_center()
                             .gap_2()
-                            .child(format!("{}%", percent.floor() as u32))
-                            .when(!compact, |context| {
-                                context.child(
-                                    Progress::new(format!("context-progress-{}", agent.config.id))
-                                        .value(percent)
-                                        .color(palette.color(color))
-                                        .accessibility_label("Context usage")
-                                        .w(px(48.))
-                                        .h(px(6.)),
-                                )
-                            }),
+                            .child(label)
+                            .children(progress),
                     )
                     .dropdown_menu_with_anchor(Anchor::BottomRight, move |menu, _, _| {
-                        let view = view.clone();
+                        let reset_view = view.clone();
                         menu.item(
                             PopupMenuItem::new(usage.clone())
                                 .icon(IconName::Gauge)
                                 .disabled(true),
                         )
+                        .when(supports_compaction, |menu| {
+                            let view = view.clone();
+                            menu.item(
+                                PopupMenuItem::new("Compact context")
+                                    .icon(IconName::Minimize)
+                                    .disabled(!can_compact)
+                                    .on_click(move |_, _, cx| {
+                                        view.update(cx, |this, cx| {
+                                            if this.activate_session_pane(pane_id, agent_id, cx) {
+                                                this.compact_context(cx);
+                                            }
+                                        });
+                                    }),
+                            )
+                        })
                         .item(
                             PopupMenuItem::new("Reset context")
                                 .icon(IconName::RotateCcw)
                                 .disabled(!can_reset)
                                 .on_click(move |_, _, cx| {
-                                    view.update(cx, |this, cx| {
+                                    reset_view.update(cx, |this, cx| {
                                         if !this.activate_session_pane(pane_id, agent_id, cx) {
                                             return;
                                         }

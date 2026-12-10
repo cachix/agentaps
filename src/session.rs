@@ -991,9 +991,19 @@ impl SessionController {
         images: Vec<ChatImage>,
         append: bool,
     ) {
+        let entry = self.timeline_entry(role, format!("message:{id}"));
+        if append {
+            entry.text.push_str(&text);
+            entry.images.extend(images);
+        } else {
+            entry.text = text;
+            entry.images = images;
+        }
+    }
+
+    fn timeline_entry(&mut self, role: Role, key: String) -> &mut ChatEntry {
         self.config.session_has_activity = true;
-        let key = format!("message:{id}");
-        let entry = if let Some(index) = self
+        if let Some(index) = self
             .messages
             .iter()
             .position(|entry| entry.key.as_deref() == Some(&key))
@@ -1007,13 +1017,6 @@ impl SessionController {
                 images: Vec::new(),
             });
             self.messages.last_mut().unwrap()
-        };
-        if append {
-            entry.text.push_str(&text);
-            entry.images.extend(images);
-        } else {
-            entry.text = text;
-            entry.images = images;
         }
     }
 
@@ -1625,6 +1628,20 @@ impl SessionController {
         match event {
             SessionUpdate::Title(title) => self.config.title = title,
             SessionUpdate::Context(used, size) => self.context = Some((used, size)),
+            SessionUpdate::Compaction { id, status } => {
+                self.awaiting_response = false;
+                let entry =
+                    self.timeline_entry(Role::ContextCompaction, format!("compaction:{id}"));
+                let label = match status.as_deref() {
+                    None if !entry.text.is_empty() => return,
+                    None | Some("in_progress") => "Compacting context…",
+                    Some("completed") => "Context compacted",
+                    Some("failed") => "Context compaction failed",
+                    Some("cancelled") => "Context compaction cancelled",
+                    Some(_) => "Context compaction",
+                };
+                entry.text = label.into();
+            }
             SessionUpdate::ConfigOptions(options) => update_config_options(self, &options),
             SessionUpdate::Mode(mode) => {
                 if let Some(option) = &mut self.mode_option {

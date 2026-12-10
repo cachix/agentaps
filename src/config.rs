@@ -16,6 +16,7 @@ pub enum Role {
     Tool,
     System,
     ContextReset,
+    ContextCompaction,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq, Hash)]

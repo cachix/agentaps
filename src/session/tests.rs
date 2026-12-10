@@ -553,6 +553,36 @@ fn model_and_context_follow_acp_session_updates() {
 }
 
 #[test]
+fn compaction_updates_keep_one_visible_entry_at_the_original_position() {
+    let mut agent = agent(ProtocolVersion::V2);
+    let update = |id: &str, status: Option<Value>| {
+        let mut update = json!({"sessionUpdate":"compaction_update","compactionId":id});
+        if let Some(status) = status {
+            update["status"] = status;
+        }
+        json!({"params":{"sessionId":"session-1","update":update}})
+    };
+
+    agent.handle_update(&update("first", Some(json!("in_progress"))));
+    assert_eq!(agent.messages[0].role, Role::ContextCompaction);
+    assert_eq!(agent.messages[0].text, "Compacting context…");
+    agent.log(Role::Agent, "Later message");
+    agent.handle_update(&update("first", Some(json!("completed"))));
+    agent.handle_update(&update("first", None));
+    assert_eq!(agent.messages.len(), 2);
+    assert_eq!(agent.messages[0].text, "Context compacted");
+    assert_eq!(agent.messages[1].text, "Later message");
+
+    agent.handle_update(&update("second", Some(json!("failed"))));
+    assert_eq!(agent.messages[2].text, "Context compaction failed");
+    agent.handle_update(&update("second", Some(Value::Null)));
+    assert_eq!(agent.messages[2].text, "Compacting context…");
+    agent.handle_update(&update("second", Some(json!("cancelled"))));
+    assert_eq!(agent.messages.len(), 3);
+    assert_eq!(agent.messages[2].text, "Context compaction cancelled");
+}
+
+#[test]
 fn model_options_support_grouped_choices_and_acp_selection() {
     let options = json!([
         {"configId":"thought_level","category":"thought_level","type":"select",

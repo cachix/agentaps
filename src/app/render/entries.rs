@@ -601,7 +601,7 @@ impl Workspace {
                             ),
                     )
             }
-            Role::ContextReset => div()
+            Role::ContextReset | Role::ContextCompaction => div()
                 .w_full()
                 .flex()
                 .items_center()

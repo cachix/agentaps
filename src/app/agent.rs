@@ -19,6 +19,28 @@ impl AgentView {
         self.status != Status::Idle || !self.elicitations.is_empty()
     }
 
+    pub(super) fn supports_compaction(&self) -> bool {
+        self.config
+            .available_commands
+            .iter()
+            .any(|command| command.name == "compact")
+    }
+
+    pub(super) fn can_compact_context(&self) -> bool {
+        self.supports_compaction()
+            && matches!(self.status, Status::Idle | Status::Done)
+            && self.connection.is_some()
+            && self.session_id.is_some()
+            && self.restoring.is_none()
+            && !self.active_work
+            && !self.setting_pending()
+            && !self.auth_required
+            && self.login.is_none()
+            && !self.config.fork_pending
+            && !self.config.was_working
+            && self.config.pending_prompts.is_empty()
+    }
+
     pub(super) fn snapshot(&self) -> AgentConfig {
         self.controller.snapshot()
     }

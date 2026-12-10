@@ -263,6 +263,16 @@ impl Workspace {
         cx.notify();
     }
 
+    pub(super) fn compact_context(&mut self, cx: &mut Context<Self>) {
+        let Some(session) = self.view.displayed_session() else {
+            return;
+        };
+        let agent = &self.projects[session.project_index].agents[session.agent_index];
+        if agent.can_compact_context() && !self.recording_blocks_send(agent.config.id, cx) {
+            self.submit_prompt(session, "/compact".into(), cx);
+        }
+    }
+
     pub(super) fn reset_context(
         &mut self,
         project_index: usize,

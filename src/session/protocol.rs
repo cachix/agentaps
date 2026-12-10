@@ -120,6 +120,10 @@ pub(super) fn message_content(content: &Value) -> (String, Vec<ImageData>) {
 pub(super) enum SessionUpdate {
     Title(Option<String>),
     Context(u64, u64),
+    Compaction {
+        id: String,
+        status: Option<String>,
+    },
     ConfigOptions(Value),
     Mode(String),
     Commands(Vec<SlashCommand>),
@@ -167,6 +171,17 @@ pub(super) fn decode_update(
             (Some(used), Some(size)) if size > 0 => Some(SessionUpdate::Context(used, size)),
             _ => None,
         },
+        Some("compaction_update") => update["compactionId"].as_str().map(|id| {
+            let status = match update.get("status") {
+                Some(Value::Null) => Some("in_progress"),
+                Some(status) => status.as_str(),
+                None => None,
+            };
+            SessionUpdate::Compaction {
+                id: id.into(),
+                status: status.map(str::to_owned),
+            }
+        }),
         Some("config_option_update") => Some(SessionUpdate::ConfigOptions(
             update["configOptions"].clone(),
         )),

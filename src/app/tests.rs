@@ -615,6 +615,8 @@ fn zoom_shortcuts_and_menu_actions_change_the_font_scale(cx: &mut gpui_kit::Test
     cx.update(|_, cx| restored.update(cx, |this, _| this.persistence.wait().unwrap()));
     mobile::verify_session_switching_and_mobile_routing(&restored, temp.path(), cx);
     verify_cli_new_session(&restored, temp.path(), cx);
+    #[cfg(unix)]
+    verify_context_compaction(&restored, temp.path(), cx);
     verify_resets_and_folder_moves_preserve_harness_references(&restored, temp.path(), cx);
     verify_project_session_sidebar(&restored, cx);
     verify_project_agent_picker(&restored, cx);
@@ -1194,6 +1196,69 @@ fn verify_cli_new_session(
         });
     });
     cx.simulate_resize(original_size);
+}
+
+#[cfg(unix)]
+fn verify_context_compaction(
+    workspace: &Entity<Workspace>,
+    path: &Path,
+    cx: &mut gpui_kit::VisualTestContext,
+) {
+    use gpui_kit::test::TestWindowExt as _;
+
+    let (events_tx, events_rx) = mpsc::channel();
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            let mut agent = test_agent(ProtocolVersion::V2);
+            agent.config.id = 711;
+            agent.status = Status::Idle;
+            agent.active_work = false;
+            agent.config.available_commands = vec![SlashCommand {
+                name: "compact".into(),
+                description: "Summarize the conversation".into(),
+                input: None,
+            }];
+            agent.connection =
+                Some(Connection::spawn(711, &["cat".into()], path, None, None, events_tx).unwrap());
+            this.projects = vec![ProjectView {
+                path: path.to_owned(),
+                ssh_host: None,
+                branch: "main".into(),
+                sync_counts: None,
+                agents: vec![AgentView {
+                    controller: agent,
+                    elicitations: Vec::new(),
+                }],
+            }];
+            this.deferred_connections.clear();
+            this.set_view(
+                WorkspaceView::Conversation(SessionLocation {
+                    project_index: 0,
+                    agent_index: 0,
+                }),
+                window,
+                cx,
+            );
+            this.conversation
+                .composer
+                .update(cx, |input, cx| input.set_value("Unsent draft", window, cx));
+        });
+        window.render_frame(cx);
+        window.click("context-711", cx);
+        let mut menu = window.within("popup-menu");
+        assert_eq!(menu.find(1usize).label(), Some("Compact context"));
+        menu.click(1usize, cx);
+        let this = workspace.read(cx);
+        assert_eq!(this.conversation.composer.read(cx).value(), "Unsent draft");
+        assert!(this.projects[0].agents[0].active_work);
+    });
+    let Event::Message { value, .. } = events_rx.recv_timeout(Duration::from_secs(3)).unwrap()
+    else {
+        panic!("expected a compaction request");
+    };
+    assert_eq!(value["method"], "session/prompt");
+    assert_eq!(value["params"]["sessionId"], "session-1");
+    assert_eq!(value["params"]["prompt"][0]["text"], "/compact");
 }
 
 fn verify_resets_and_folder_moves_preserve_harness_references(
