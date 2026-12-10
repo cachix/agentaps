@@ -1,4 +1,5 @@
 use super::ProjectView;
+use crate::config::{ChatEntry, Role};
 use gix::{ObjectId, Repository, refs::FullName, refs::FullNameRef, remote::Direction};
 use serde::Deserialize;
 use std::{
@@ -7,7 +8,10 @@ use std::{
     io::{Read, Seek},
     path::{Path, PathBuf},
     process::{Command, ExitStatus, Stdio},
-    sync::mpsc::{self, Receiver, TryRecvError},
+    sync::{
+        LazyLock,
+        mpsc::{self, Receiver, TryRecvError},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -31,12 +35,59 @@ pub(super) struct PullRequest {
     pub url: String,
     pub state: State,
     pub is_draft: bool,
+    pub base_ref_name: String,
 }
 
 impl PullRequest {
+    pub(super) fn status_label(&self) -> &'static str {
+        match self.state {
+            State::Open if self.is_draft => "Draft",
+            State::Open => "Open",
+            State::Closed => "Closed",
+            State::Merged => "Merged",
+        }
+    }
+
     fn has_web_url(&self) -> bool {
         url::Url::parse(&self.url).is_ok_and(|url| url.scheme() == "https" && url.has_host())
     }
+}
+
+pub(super) struct ReportedPullRequest {
+    pub label: String,
+    pub url: String,
+}
+
+pub(super) fn reported_pull_requests(messages: &[ChatEntry]) -> Vec<ReportedPullRequest> {
+    static LINKS: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"(?i-u)\bhttps://github\.com/([a-z0-9-]+)/([a-z0-9_.-]+)/pull/([0-9]+)")
+            .expect("valid GitHub pull request pattern")
+    });
+    let mut seen = HashSet::new();
+    let mut requests = Vec::new();
+    for message in messages
+        .iter()
+        .filter(|message| message.role == Role::Agent)
+    {
+        for captures in LINKS.captures_iter(&message.text) {
+            let matched = captures.get(0).expect("whole match");
+            let suffix = &message.text[matched.end()..];
+            if suffix.starts_with(|c: char| c.is_alphanumeric() || matches!(c, '_' | '-' | '%')) {
+                continue;
+            }
+            let Ok(number @ 1..) = captures[3].parse::<u64>() else {
+                continue;
+            };
+            let repo = format!("{}/{}", &captures[1], &captures[2]);
+            if seen.insert((repo.to_ascii_lowercase(), number)) {
+                requests.push(ReportedPullRequest {
+                    label: format!("{repo} #{number}"),
+                    url: format!("https://github.com/{repo}/pull/{number}"),
+                });
+            }
+        }
+    }
+    requests
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
@@ -54,7 +105,7 @@ enum LookupError {
     Fork(GitHubRepository),
 }
 
-type LookupResult = Result<Option<PullRequest>, LookupError>;
+type LookupResult = Result<Vec<PullRequest>, LookupError>;
 
 struct Lookup {
     path: PathBuf,
@@ -73,18 +124,14 @@ type TrackingTips = [Option<TrackingTip>; 2];
 
 #[derive(Default)]
 struct BranchLookup {
-    request: Option<PullRequest>,
+    requests: Vec<PullRequest>,
     next_check: Option<Instant>,
     retry_delay: Option<Duration>,
 }
 
 impl BranchLookup {
     fn refresh_interval(&self) -> Duration {
-        if self
-            .request
-            .as_ref()
-            .is_some_and(|pr| pr.state == State::Merged)
-        {
+        if !self.requests.is_empty() && self.requests.iter().all(|pr| pr.state == State::Merged) {
             MERGED_REFRESH_INTERVAL
         } else {
             REFRESH_INTERVAL
@@ -93,16 +140,16 @@ impl BranchLookup {
 
     fn update(&mut self, result: LookupResult, now: Instant) -> bool {
         match result {
-            Ok(request) => {
-                let changed =
-                    self.request != request || (request.is_some() && self.retry_delay.is_some());
-                self.request = request;
+            Ok(requests) => {
+                let changed = self.requests != requests
+                    || (!requests.is_empty() && self.retry_delay.is_some());
+                self.requests = requests;
                 self.next_check = Some(now + self.refresh_interval());
                 self.retry_delay = None;
                 changed
             }
             Err(_) => {
-                let changed = self.request.is_some() && self.retry_delay.is_none();
+                let changed = !self.requests.is_empty() && self.retry_delay.is_none();
                 let delay = match self.retry_delay {
                     Some(delay) => (delay * 2).min(MAX_RETRY_DELAY),
                     None if self.next_check.is_some() => self.refresh_interval(),
@@ -132,12 +179,13 @@ impl PullRequests {
         self.lookups.get(&project.path)?.get(&project.branch)
     }
 
-    pub(super) fn for_project(&self, project: &ProjectView) -> Option<(&PullRequest, bool)> {
+    pub(super) fn for_project(&self, project: &ProjectView) -> Option<(&[PullRequest], bool)> {
         if project.ssh_host.is_some() {
             return None;
         }
         let cached = self.cached(project)?;
-        Some((cached.request.as_ref()?, cached.retry_delay.is_some()))
+        (!cached.requests.is_empty())
+            .then_some((cached.requests.as_slice(), cached.retry_delay.is_some()))
     }
 
     pub(super) fn request_refresh(&mut self, project: &ProjectView) {
@@ -246,7 +294,7 @@ impl PullRequests {
         let path = project.path.clone();
         let branch = project.branch.clone();
         let batch = self.batch_projects(project, projects, active, now);
-        let use_batch = batch.len() > 1;
+        let use_batch = !batch.is_empty();
         if use_batch {
             for (path, _) in &batch {
                 self.refresh_requested.remove(path);
@@ -403,11 +451,16 @@ fn lookup(
         (name.shorten() == branch).then_some(repo).ok_or(Failed)
     };
     if matching_checkout()?.remote_names().is_empty() {
-        return Ok(None);
+        return Ok(Vec::new());
     }
 
     command
-        .args(["pr", "view", "--json", "number,title,url,state,isDraft"])
+        .args([
+            "pr",
+            "view",
+            "--json",
+            "number,title,url,state,isDraft,baseRefName",
+        ])
         .current_dir(path)
         .stdin(Stdio::null());
     let output = run_gh(command, started_at)?;
@@ -422,14 +475,14 @@ fn lookup(
                 .last()
                 .is_some_and(|line| line.starts_with("no pull requests found for branch "))
         {
-            Ok(None)
+            Ok(Vec::new())
         } else {
             Err(Failed)
         };
     }
     let request: PullRequest =
         serde_json::from_reader(output.stdout.take(32 * 1024)).map_err(|_| Failed)?;
-    request.has_web_url().then_some(Some(request)).ok_or(Failed)
+    request.has_web_url().then_some(vec![request]).ok_or(Failed)
 }
 
 fn run_gh(mut command: Command, started_at: &mut Option<Instant>) -> Result<GhOutput, LookupError> {
@@ -507,6 +560,7 @@ mod tests {
             url: "https://github.com/owner/project/pull/42".into(),
             state,
             is_draft: false,
+            base_ref_name: "main".into(),
         }
     }
 
@@ -527,6 +581,45 @@ mod tests {
             projects,
             now,
         )
+    }
+
+    #[test]
+    fn session_pull_requests_use_unique_github_links_from_agent_replies() {
+        let entry = |role, text: &str| ChatEntry {
+            role,
+            key: None,
+            text: text.into(),
+            images: Vec::new(),
+        };
+        let requests = reported_pull_requests(&[
+            entry(Role::User, "https://github.com/owner/project/pull/1"),
+            entry(Role::Tool, "https://github.com/owner/project/pull/2"),
+            entry(
+                Role::Agent,
+                concat!(
+                    "[Update](https://github.com/Owner/project/pull/42/files) and ",
+                    "<https://github.com/owner/other/pull/42?from=chat>.",
+                ),
+            ),
+            entry(
+                Role::Agent,
+                concat!(
+                    "https://github.com/owner/PROJECT/pull/42#summary\n",
+                    "https://github.com/owner/project/pull/43wrong\n",
+                    "https://github.com.evil/owner/project/pull/44\n",
+                    "https://github.com/owner/project/pull/45.",
+                ),
+            ),
+        ]);
+        assert_eq!(
+            requests
+                .iter()
+                .map(|pr| pr.label.as_str())
+                .collect::<Vec<_>>(),
+            ["Owner/project #42", "owner/other #42", "owner/project #45"]
+        );
+        assert_eq!(requests[0].url, "https://github.com/Owner/project/pull/42");
+        assert_eq!(requests[1].url, "https://github.com/owner/other/pull/42");
     }
 
     #[test]
@@ -586,7 +679,7 @@ mod tests {
         let projects = [project(checkout.to_str().unwrap(), "feature")];
         let mut requests = PullRequests::default();
         let now = Instant::now();
-        record(&mut requests, &projects, 0, Ok(None), now);
+        record(&mut requests, &projects, 0, Ok(vec![]), now);
         observe(&mut requests);
 
         commit();
@@ -641,15 +734,15 @@ mod tests {
             command.args(["-c", script, "gh"]);
             command
         };
-        let success = r#"test "$*" = 'pr view --json number,title,url,state,isDraft' &&
-            printf '%s' '{"number":42,"title":"Test PR","url":"https://github.com/owner/project/pull/42","state":"OPEN","isDraft":true}'"#;
+        let success = r#"test "$*" = 'pr view --json number,title,url,state,isDraft,baseRefName' &&
+            printf '%s' '{"number":42,"title":"Test PR","url":"https://github.com/owner/project/pull/42","state":"OPEN","isDraft":true,"baseRefName":"main"}'"#;
         let run = |script| {
             let mut started_at = None;
             let result = lookup(gh(script), directory.path(), "feature", &mut started_at);
             assert!(started_at.is_some());
             result
         };
-        let request = run(success).unwrap().unwrap();
+        let request = run(success).unwrap().pop().unwrap();
         assert_eq!(request.number, 42);
         assert_eq!(request.title, "Test PR");
         assert_eq!(request.state, State::Open);
@@ -667,7 +760,7 @@ mod tests {
         assert!(started_at.is_none());
         assert_eq!(
             run(r#"echo 'no pull requests found for branch "feature"' >&2; exit 1"#),
-            Ok(None)
+            Ok(vec![])
         );
         assert_eq!(
             run("echo 'error connecting to api.github.com' >&2; exit 1"),
@@ -691,7 +784,7 @@ mod tests {
             &mut requests,
             &projects,
             0,
-            Ok(Some(request(State::Open))),
+            Ok(vec![request(State::Open)]),
             now
         ));
 
@@ -703,7 +796,7 @@ mod tests {
                 path: projects[0].path.clone(),
                 branch: "first".into(),
                 started_at: None,
-                result: Ok(Some(request(State::Merged))),
+                result: Ok(vec![request(State::Merged)]),
             },
             &projects,
             now,
@@ -712,14 +805,14 @@ mod tests {
             &mut requests,
             &projects,
             0,
-            Ok(Some(request(State::Merged))),
+            Ok(vec![request(State::Merged)]),
             now
         ));
 
         projects[0].branch = "first".into();
         assert_eq!(
             requests.for_project(&projects[0]),
-            Some((&request(State::Open), false))
+            Some((std::slice::from_ref(&request(State::Open)), false))
         );
         assert!(requests.next_project(&projects, Some(0), now).is_none());
     }
@@ -734,7 +827,7 @@ mod tests {
                 path: projects[0].path.clone(),
                 branch: projects[0].branch.clone(),
                 started_at: Some(now),
-                result: Ok(Some(request(State::Open))),
+                result: Ok(vec![request(State::Open)]),
             },
             &projects,
             now,
@@ -799,14 +892,14 @@ mod tests {
             &mut requests,
             &projects,
             0,
-            Ok(Some(request(State::Open))),
+            Ok(vec![request(State::Open)]),
             now,
         );
         record(
             &mut requests,
             &projects,
             1,
-            Ok(Some(request(State::Merged))),
+            Ok(vec![request(State::Merged)]),
             now,
         );
 
@@ -836,7 +929,7 @@ mod tests {
             &mut requests,
             &projects,
             0,
-            Ok(Some(request(State::Open))),
+            Ok(vec![request(State::Open)]),
             now,
         );
 
@@ -849,7 +942,7 @@ mod tests {
         ));
         assert_eq!(
             requests.for_project(&projects[0]),
-            Some((&request(State::Open), true))
+            Some((std::slice::from_ref(&request(State::Open)), true))
         );
         assert!(requests.next_project(&projects, Some(0), now).is_none());
         let retry = now + REFRESH_INTERVAL;
@@ -874,16 +967,16 @@ mod tests {
             &mut requests,
             &projects,
             0,
-            Ok(Some(request(State::Open))),
+            Ok(vec![request(State::Open)]),
             retry
         ));
         assert_eq!(
             requests.for_project(&projects[0]),
-            Some((&request(State::Open), false))
+            Some((std::slice::from_ref(&request(State::Open)), false))
         );
         assert_eq!(requests.cached(&projects[0]).unwrap().retry_delay, None);
 
-        assert!(record(&mut requests, &projects, 0, Ok(None), retry));
+        assert!(record(&mut requests, &projects, 0, Ok(vec![]), retry));
         assert!(requests.for_project(&projects[0]).is_none());
         assert!(
             requests

@@ -120,16 +120,16 @@ fn graphql_request(queries: &[&BranchQuery]) -> Value {
             definitions.push(format!("${name}: String!"));
             variables.insert(name, json!(value));
         }
-        // Keep the search window and ordering used by gh pr view.
+        // Use one page per branch to bound the cost of each batch.
         write!(
             fields,
             r#"
             r{index}: repository(owner: $owner{index}, name: $repo{index}) {{
                 isFork
                 defaultBranchRef {{ name }}
-                pullRequests(headRefName: $head{index}, first: 30,
+                pullRequests(headRefName: $head{index}, first: 100,
                              orderBy: {{ field: CREATED_AT, direction: DESC }}) {{
-                    nodes {{ number title url state isDraft isCrossRepository }}
+                    nodes {{ number title url state isDraft baseRefName isCrossRepository }}
                 }}
             }}"#
         )
@@ -213,7 +213,7 @@ impl Response {
                 let is_default = repo
                     .default_branch_ref
                     .is_some_and(|head| head.name == query.branch);
-                let request = repo
+                let mut requests: Vec<_> = repo
                     .pull_requests
                     .nodes
                     .into_iter()
@@ -221,15 +221,13 @@ impl Response {
                         !node.is_cross_repository
                             && (!is_default || node.request.state == State::Open)
                     })
-                    .min_by_key(|node| node.request.state != State::Open)
-                    .map(|node| node.request);
-                if request
-                    .as_ref()
-                    .is_some_and(|request| !request.has_web_url())
-                {
+                    .map(|node| node.request)
+                    .collect();
+                if requests.iter().any(|request| !request.has_web_url()) {
                     return Err(LookupError::Failed);
                 }
-                Ok(request)
+                requests.sort_by_key(|request| request.state != State::Open);
+                Ok(requests)
             })
             .collect())
     }
@@ -262,7 +260,7 @@ fn fetch_batch(
     let output = run_gh(command, started_at)?;
     // gh can report a GraphQL error and still print successful aliases.
     let response: Response =
-        serde_json::from_reader(output.stdout.take(1024 * 1024)).map_err(|_| Failed)?;
+        serde_json::from_reader(output.stdout.take(4 * 1024 * 1024)).map_err(|_| Failed)?;
     response.into_results(queries)
 }
 
@@ -325,6 +323,7 @@ mod tests {
             "url": format!("https://github.com/example/project/pull/{number}"),
             "state": state,
             "isDraft": false,
+            "baseRefName": "main",
             "isCrossRepository": cross_repository,
         })
     }
@@ -382,7 +381,7 @@ mod tests {
     }
 
     #[test]
-    fn evaluates_each_alias_and_matches_gh_branch_selection() {
+    fn keeps_matching_pull_requests_with_open_first() {
         let response: Response = serde_json::from_value(json!({
             "data": {
                 "r0": repository(false, vec![node(4, "OPEN", true), node(3, "MERGED", false), node(2, "OPEN", false), node(1, "OPEN", false)]),
@@ -401,8 +400,14 @@ mod tests {
                 &fork,
             ])
             .unwrap();
-        assert_eq!(results[0].as_ref().unwrap().as_ref().unwrap().number, 2);
-        assert_eq!(results[1], Ok(None));
+        let numbers: Vec<_> = results[0]
+            .as_ref()
+            .unwrap()
+            .iter()
+            .map(|pr| pr.number)
+            .collect();
+        assert_eq!(numbers, [2, 1, 3]);
+        assert_eq!(results[1], Ok(vec![]));
         assert_eq!(results[2], Err(LookupError::Failed));
         assert_eq!(results[3], Err(LookupError::Fork(fork.repo)));
     }
@@ -470,10 +475,7 @@ mod tests {
         assert_eq!(input["variables"]["repo0"], "one");
         assert_eq!(input["variables"]["repo1"], "two");
         assert!(input["variables"].get("repo2").is_none());
-        assert_eq!(
-            results[0].result.as_ref().unwrap().as_ref().unwrap().number,
-            42
-        );
+        assert_eq!(results[0].result.as_ref().unwrap()[0].number, 42);
         assert_eq!(results[0].result, results[1].result);
         assert_eq!(results[2].result, Err(LookupError::Failed));
         assert!(results[0].started_at.is_some());

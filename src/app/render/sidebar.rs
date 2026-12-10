@@ -74,21 +74,73 @@ fn sync_counts_badge(
         .tooltip(move |window, cx| Tooltip::new(tooltip.clone()).build(window, cx))
 }
 
+fn pull_request_badge(
+    id: gpui_kit::ElementId,
+    requests: &[PullRequest],
+    stale: bool,
+    palette: theme::Palette,
+) -> impl IntoElement {
+    if let [request] = requests {
+        return pull_request_link(id, request, stale, palette).into_any_element();
+    }
+
+    let count = requests.len();
+    let tooltip = if stale {
+        format!("{count} branch pull requests · Last known status")
+    } else {
+        format!("{count} branch pull requests")
+    };
+    let requests = requests.to_vec();
+    Button::new(id)
+        .ghost()
+        .compact()
+        .small()
+        .flex_shrink_0()
+        .label(format!("{count} PRs"))
+        .accessibility_label(tooltip.clone())
+        .tooltip(tooltip)
+        .dropdown_menu(move |mut menu, _, _| {
+            menu = menu.max_w(px(520.)).max_h(px(320.)).scrollable(true);
+            if stale {
+                menu = menu.label("Last known status");
+            }
+            for request in &requests {
+                let label = format!(
+                    "#{} · {} → {} · {}",
+                    request.number,
+                    request.status_label(),
+                    request.base_ref_name,
+                    request.title,
+                );
+                let url = request.url.clone();
+                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
+                    cx.open_url(&url);
+                }));
+            }
+            menu
+        })
+        .into_any_element()
+}
+
 fn pull_request_link(
     id: gpui_kit::ElementId,
     request: &PullRequest,
     stale: bool,
     palette: theme::Palette,
 ) -> impl IntoElement {
-    let (state, color) = match request.state {
-        State::Open if request.is_draft => ("Draft", MUTED),
-        State::Open => ("Open", STATUS_DONE),
-        State::Closed => ("Closed", STATUS_ERROR),
-        State::Merged => ("Merged", STATUS_QUESTION),
+    let color = match request.state {
+        State::Open if request.is_draft => MUTED,
+        State::Open => STATUS_DONE,
+        State::Closed => STATUS_ERROR,
+        State::Merged => STATUS_QUESTION,
     };
+    let state = request.status_label();
     let number = format!("#{}", request.number);
     let freshness = if stale { " · Last known status" } else { "" };
-    let tooltip = format!("{state} PR {number} · {}{freshness}", request.title);
+    let tooltip = format!(
+        "{state} PR {number} → {} · {}{freshness}",
+        request.base_ref_name, request.title
+    );
     let url = request.url.clone();
     let accessible_url = url.clone();
     div()
@@ -118,7 +170,7 @@ fn pull_request_link(
 }
 
 fn refresh_pull_request_item(view: Entity<Workspace>, project_index: usize) -> PopupMenuItem {
-    PopupMenuItem::new("Refresh Pull Request").on_click(move |_, window, cx| {
+    PopupMenuItem::new("Refresh Pull Requests").on_click(move |_, window, cx| {
         view.update(cx, |this, cx| {
             this.refresh_project_pull_request(project_index, window, cx);
         });
@@ -251,7 +303,7 @@ impl Workspace {
                 .unwrap_or(usize::MAX);
             let row_group = format!("agent-row-{agent_id}");
             let show_agent_status = agent.has_sidebar_status();
-            let pull_request = self.pull_requests.for_project(project);
+            let pull_requests = self.pull_requests.for_project(project);
             let sync_counts = project
                 .sync_counts
                 .filter(|(ahead, behind)| *ahead > 0 || *behind > 0);
@@ -362,7 +414,7 @@ impl Workspace {
                         .when(!nested_sidebar, |title| {
                             title
                                 .max_w(relative(0.55))
-                                .when(pull_request.is_none(), |title| title.flex_shrink_0())
+                                .when(pull_requests.is_none(), |title| title.flex_shrink_0())
                         })
                         .min_w(px(0.))
                         .overflow_hidden()
@@ -392,10 +444,10 @@ impl Workspace {
                                 Tooltip::new(tooltip.clone()).build(window, cx)
                             }),
                     )
-                    .when_some(pull_request, |row, (request, stale)| {
-                        row.child(pull_request_link(
+                    .when_some(pull_requests, |row, (requests, stale)| {
+                        row.child(pull_request_badge(
                             ("session-pr", agent_id).into(),
-                            request,
+                            requests,
                             stale,
                             palette,
                         ))
@@ -693,10 +745,10 @@ impl Workspace {
                 )
                 .when_some(
                     self.pull_requests.for_project(project),
-                    |header, (request, stale)| {
-                        header.child(pull_request_link(
+                    |header, (requests, stale)| {
+                        header.child(pull_request_badge(
                             ("project-pr", project_index).into(),
-                            request,
+                            requests,
                             stale,
                             palette,
                         ))

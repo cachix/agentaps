@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::pull_requests::reported_pull_requests;
 use crate::diff_view;
 use gpui_kit::ExternalPaths;
 use gpui_kit::assets::IconName;
@@ -315,6 +316,8 @@ impl Workspace {
                     .min_w(px(220.));
                 Self::pane_menu_items(menu, pane_id, &menu_view, cx)
             });
+        let reported = reported_pull_requests(&agent.messages);
+        let pr_count = reported.len();
         let project_controls = div()
             .flex()
             .flex_1()
@@ -408,6 +411,28 @@ impl Workspace {
                             }))
                     }),
             )
+            .when(pr_count > 0, |controls| {
+                controls.child(
+                    Button::new(("session-reported-prs", agent_id))
+                        .ghost()
+                        .compact()
+                        .small()
+                        .flex_shrink_0()
+                        .label(format!("PRs ({pr_count})"))
+                        .tooltip("Pull requests linked by the agent in this session")
+                        .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                            menu = menu.max_w(px(480.)).max_h(px(320.)).scrollable(true);
+                            for request in &reported {
+                                let url = request.url.clone();
+                                menu = menu.item(
+                                    PopupMenuItem::new(request.label.clone())
+                                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                                );
+                            }
+                            menu
+                        }),
+                )
+            })
             .child(session_menu)
             .child(self.pane_close_button(cx));
         chat = chat.child(
