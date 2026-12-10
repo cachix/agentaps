@@ -1,0 +1,5 @@
+/connect/mermaid-worker.js
+  Cache-Control: public, max-age=0, must-revalidate
+
+/connect/agentaps-mermaid*
+  Cache-Control: public, max-age=0, must-revalidate

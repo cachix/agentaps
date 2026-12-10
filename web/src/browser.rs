@@ -9,6 +9,8 @@ use wasm_bindgen::prelude::*;
 extern "C" {
     pub(super) fn applicationReady();
     pub(super) fn pollDelay() -> Promise;
+    #[wasm_bindgen(catch)]
+    pub(crate) async fn renderMermaid(source: &str, dark: bool) -> Result<Uint8Array, JsValue>;
     pub(super) fn savedConnections() -> String;
     pub(super) fn renameSavedConnection(id: String) -> bool;
     pub(super) fn promptProjectPath() -> JsValue;

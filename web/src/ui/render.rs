@@ -1,4 +1,9 @@
 use super::*;
+use gpui_kit::component::text::MarkdownExtensions;
+use std::sync::LazyLock;
+
+static CONVERSATION_MARKDOWN: LazyLock<MarkdownExtensions> =
+    LazyLock::new(|| MarkdownExtensions::default().plugin(crate::mermaid::Mermaid));
 
 impl Render for MobileView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
@@ -408,6 +413,7 @@ impl MobileView {
                 let text_id: gpui_kit::ElementId = ("mobile-message", agent.id).into();
                 let content =
                     TextView::markdown((text_id, index.to_string()), message.text.clone())
+                        .markdown_extensions(CONVERSATION_MARKDOWN.clone())
                         .style(TextViewStyle {
                             paragraph_gap: rems(0.25),
                             highlight_theme: cx.theme().highlight_theme.clone(),
