@@ -69,7 +69,7 @@ jobs:
       - name: Build the website and Web Connect
         run: bash web/cloudflare-build.sh
       - name: Check website links
-        uses: cachix/site-kit/check-links@f61f46c72b4e78d0a7d1e5858a4b973c896beb88
+        uses: cachix/site-kit/check-links@4cf0c1ec62de3a08d93696743769928f623f8cdd
         with:
           working-directory: web/site
           output-directory: ../dist
