@@ -1,5 +1,4 @@
 use super::*;
-use crate::app::pull_requests::reported_pull_requests;
 use crate::diff_view;
 use gpui_kit::ExternalPaths;
 use gpui_kit::assets::IconName;
@@ -316,7 +315,7 @@ impl Workspace {
                     .min_w(px(220.));
                 Self::pane_menu_items(menu, pane_id, &menu_view, cx)
             });
-        let reported = reported_pull_requests(&agent.messages);
+        let reported = self.session_pull_requests(agent);
         let pr_count = reported.len();
         let project_controls = div()
             .flex()
@@ -420,16 +419,8 @@ impl Workspace {
                         .flex_shrink_0()
                         .label(format!("PRs ({pr_count})"))
                         .tooltip("Pull requests linked by the agent in this session")
-                        .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
-                            menu = menu.max_w(px(480.)).max_h(px(320.)).scrollable(true);
-                            for request in &reported {
-                                let url = request.url.clone();
-                                menu = menu.item(
-                                    PopupMenuItem::new(request.label.clone())
-                                        .on_click(move |_, _, cx| cx.open_url(&url)),
-                                );
-                            }
-                            menu
+                        .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                            pull_request_menu(menu, &reported)
                         }),
                 )
             })

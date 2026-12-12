@@ -1028,39 +1028,26 @@ impl Workspace {
         self.sync.schedule(&self.projects);
     }
 
-    pub(super) fn active_pull_request_project(&self, window: &Window) -> Option<usize> {
-        if !window.is_window_active() {
-            return None;
-        }
-        match self.view {
-            WorkspaceView::NewSession {
-                step: PickerStep::Agents { project_index },
-                ..
-            } => Some(project_index),
-            view => view
-                .displayed_session()
-                .map(|session| session.project_index),
-        }
+    pub(super) fn active_pull_request_session(&self, window: &Window) -> Option<SessionLocation> {
+        window
+            .is_window_active()
+            .then(|| self.view.displayed_session())
+            .flatten()
     }
 
-    pub(super) fn refresh_project_pull_request(
-        &mut self,
-        project_index: usize,
-        window: &Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(project) = self.projects.get_mut(project_index) else {
+    pub(super) fn refresh_session_pull_requests(&mut self, agent_id: u64, window: &Window) {
+        let Some(location) = self.agent_location(agent_id) else {
             return;
         };
-        if project.ssh_host.is_some() {
+        let project = &self.projects[location.project_index];
+        let agent = &project.agents[location.agent_index];
+        if project.ssh_host.is_some() || agent.config.archived {
             return;
         }
-        if update_project_branch(project, Some(&mut self.pull_requests)) {
-            cx.notify();
-        }
-        self.pull_requests.request_refresh(project);
         self.pull_requests
-            .schedule(&self.projects, self.active_pull_request_project(window));
+            .request_refresh(&agent.config.pull_requests);
+        self.pull_requests
+            .schedule(&self.projects, self.active_pull_request_session(window));
     }
 
     pub(super) fn start_git_sync(
@@ -1158,7 +1145,8 @@ impl Workspace {
                             && result.is_ok()
                         {
                             update_project_branch(project, Some(&mut self.pull_requests));
-                            self.pull_requests.request_refresh(project);
+                            self.pull_requests
+                                .refresh_pushed_branch(project, &project.branch);
                             self.pull_requests.schedule(&self.projects, None);
                         }
                     }
@@ -1188,7 +1176,7 @@ fn update_project_branch(
     let fresh = project.ssh_host.clone().unwrap_or_else(|| {
         branch_with(&project.path, |repo, branch| {
             if let Some(requests) = requests {
-                requests.observe_branch(&project.path, repo, branch);
+                requests.observe_branch(project, repo, branch);
             }
         })
     });

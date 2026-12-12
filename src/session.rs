@@ -13,6 +13,9 @@ use std::{
 };
 
 mod prompt;
+mod pull_requests;
+pub(crate) use pull_requests::PullRequestRef;
+use pull_requests::reported_pull_requests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
@@ -405,6 +408,7 @@ impl SessionController {
             session_id: None,
             model: None,
             context: None,
+            pull_requests: Vec::new(),
             messages,
             available_commands: Vec::new(),
             pending_prompts: Vec::new(),
@@ -529,6 +533,7 @@ impl SessionController {
                 .filter(|entry| entry.role == Role::User)
                 .map(|entry| entry.text.clone())
                 .collect(),
+            pull_requests: reported_pull_requests(&messages),
             messages,
             available_commands: Vec::new(),
             pending_prompts: Vec::new(),
@@ -658,6 +663,7 @@ impl SessionController {
                 .or_else(|| self.config.session_id.clone()),
             model: self.model.clone(),
             context: self.context,
+            pull_requests: self.config.pull_requests.clone(),
             messages: Vec::new(),
             available_commands: self.config.available_commands.clone(),
             pending_prompts: self.config.pending_prompts.clone(),
@@ -1491,6 +1497,7 @@ impl SessionController {
                         Self::start_new_session(agent, path);
                         return None;
                     }
+                    agent.record_pull_requests();
                     agent.rebuild_prompt_history();
                     update_session_settings(agent, &value["result"]);
                     if agent.protocol == Some(ProtocolVersion::V1) && agent.messages.is_empty() {
@@ -1575,6 +1582,7 @@ impl SessionController {
             return false;
         };
         self.messages.truncate(index + 1);
+        self.config.pull_requests = reported_pull_requests(&self.messages);
         for entry in &mut self.messages {
             entry.key = None;
         }
@@ -1605,7 +1613,22 @@ impl SessionController {
         self.recovery_due = None;
     }
 
+    // A resumed harness can return only new messages. Keep links from earlier turns,
+    // and wait for complete replies so streamed PR numbers never trigger partial lookups.
+    fn record_pull_requests(&mut self) {
+        if self.restoring.is_some() {
+            return;
+        }
+        let known = &mut self.config.pull_requests;
+        for request in reported_pull_requests(&self.messages) {
+            if !known.contains(&request) {
+                known.push(request);
+            }
+        }
+    }
+
     fn finish_turn(&mut self, status: Status) {
+        self.record_pull_requests();
         self.status = status;
         self.active_work = false;
         self.awaiting_response = false;
