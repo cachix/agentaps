@@ -15,7 +15,7 @@ Run agents in local projects or over SSH, keep conversations side by side, revie
 
 Agentaps is built in Rust and speaks the [Agent Client Protocol (ACP)](https://agentclientprotocol.com/get-started/introduction).
 
-![Agentaps showing a Codex conversation, project sessions, and task activity](web/site/src/assets/agentaps-desktop.png)
+![Agentaps showing Codex and Claude sessions side by side](web/site/src/assets/agentaps-desktop.png)
 
 ## Work in Agentaps
 

@@ -2,13 +2,8 @@
 import TerminalFrame from '@cachix/site-kit/ui/TerminalFrame.astro';
 import AgentIcon from './AgentIcon.astro';
 import Icon from './Icon.astro';
+import { agents } from './agents';
 
-const agents = [
-  { id: 'claude', name: 'Claude Code', label: 'Claude', detail: 'Installed ACP adapter' },
-  { id: 'codex', name: 'Codex', label: 'Codex', detail: 'Installed ACP adapter' },
-  { id: 'gemini', name: 'Gemini CLI', label: 'Gemini CLI', detail: 'Native ACP mode' },
-  { id: 'opencode', name: 'OpenCode', label: 'OpenCode', detail: 'Native ACP mode' },
-] as const;
 const wires = agents.map((_, index) => 50 + index * 100);
 ---
 

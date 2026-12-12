@@ -4,6 +4,9 @@ import Button from '@cachix/site-kit/ui/Button.astro';
 import ButtonGroup from '@cachix/site-kit/ui/ButtonGroup.astro';
 import LandingHero from '@cachix/site-kit/ui/LandingHero.astro';
 import TerminalFrame from '@cachix/site-kit/ui/TerminalFrame.astro';
+import desktop from '../assets/agentaps-desktop.png';
+import AgentIcon from '../components/landing/AgentIcon.astro';
+import { agents } from '../components/landing/agents';
 import AgentsHub from '../components/landing/AgentsHub.astro';
 import ComposerDemo from '../components/landing/ComposerDemo.astro';
 import DiffDemo from '../components/landing/DiffDemo.astro';
@@ -20,6 +23,7 @@ import '../styles/landing.css';
 
 const repository = 'https://github.com/cachix/agentaps';
 const version = '0.8.0';
+const releaseNotes = `${repository}/releases/tag/v${version}`;
 const release = `${repository}/releases/download/v${version}`;
 const platforms = [
   { name: 'Linux', icon: linux },
@@ -97,6 +101,8 @@ const showcases = [
     pagefind: false,
     llmActions: false,
     head: [
+      { tag: 'meta', attrs: { property: 'og:image', content: new URL(desktop.src, Astro.site).href } },
+      { tag: 'meta', attrs: { property: 'og:image:alt', content: 'Codex and Claude working side by side in Agentaps' } },
       {
         tag: 'script',
         content: 'if (/^#[^:]+:[0-9a-f]{64}$/i.test(location.hash)) location.replace(`/connect/${location.hash}`);',
@@ -106,33 +112,52 @@ const showcases = [
   hasSidebar={false}
 >
   <div class="not-content landing">
-    <LandingHero class="hero-section">
+    <LandingHero class="hero-section" glow={false}>
       <div class="landing-container hero-inner">
         <div class="hero-copy">
-          <h1>A universal GUI<br /> <span>for coding harnesses.</span></h1>
-          <p class="hero-lead">Run agents locally or over SSH. Connect your phone’s browser directly to your desktop over an encrypted peer-to-peer connection via Iroh.</p>
+          <a class="hero-release csk-text-link" href={releaseNotes} data-release-link>
+            <span data-release-label>Agentaps {version}</span> Release notes <span aria-hidden="true">→</span>
+          </a>
+          <h1>Your agents.<br /> <span>One workspace.</span></h1>
+          <p class="hero-lead">Run coding agents side by side, locally or over SSH. Review changes on your desktop and pick up the same conversation from your phone.</p>
           <ButtonGroup class="hero-actions">
-            <ButtonGroup class="hero-download-actions">
-              <Button href="#downloads" arrow><span data-release-label>Get Agentaps {version}</span></Button>
-              <Button href="/connect/" variant="secondary" class="hero-remote-control" data-astro-reload>
-                <Icon name="phone" />
-                Remote Control
-              </Button>
-            </ButtonGroup>
-            <Button href={repository} variant="secondary" arrow>View on GitHub</Button>
+            <Button href="#downloads"><Icon name="download" /> Get Agentaps</Button>
+            <Button href="/connect/" variant="secondary" data-astro-reload>
+              <Icon name="phone" /> Remote Control
+            </Button>
           </ButtonGroup>
-        </div>
-
-        <div class="hero-demo">
-          <HeroApp />
           <div class="platform-support">
-            {platforms.map(({ name, icon }) => <a class="csk-interactive-surface" href="#downloads"><span class="platform-icon" aria-hidden="true" set:html={icon} />{name}</a>)}
+            {platforms.map(({ name, icon }) => <a href="#downloads"><span class="platform-icon" aria-hidden="true" set:html={icon} />{name}</a>)}
           </div>
         </div>
+
+        <a class="desktop-preview" href={desktop.src} aria-label="View the Agentaps desktop screenshot at full size" data-astro-reload>
+          <img src={desktop.src} width={desktop.width} height={desktop.height} fetchpriority="high"
+            alt="Agentaps showing Codex fixing cart totals and Claude adding keyboard shortcuts in side-by-side sessions, with projects in the sidebar" />
+        </a>
       </div>
     </LandingHero>
 
-    <section class="agents-section" aria-labelledby="agents-title">
+    <div class="agent-strip">
+      <div class="landing-container">
+        <span>Works with</span>
+        {agents.map(({ id, name }) => <strong><AgentIcon agent={id} class={id} />{name}</strong>)}
+        <a class="csk-text-link" href="#agents">Any ACP agent →</a>
+      </div>
+    </div>
+
+    <section class="showcase is-wide" id="workspace" aria-labelledby="workspace-title">
+      <div class="landing-container showcase-inner">
+        <div class="section-heading centered">
+          <h2 id="workspace-title">Switch between projects.</h2>
+          <p>Keep sessions grouped by project. Fork a reply to try another approach, queue your next prompt, and archive finished conversations.</p>
+          <a class="arrow-link csk-text-link" href="/using-agentaps/">Explore the workspace <span aria-hidden="true">→</span></a>
+        </div>
+        <HeroApp />
+      </div>
+    </section>
+
+    <section class="agents-section" id="agents" aria-labelledby="agents-title">
       <div class="landing-container">
         <div class="section-heading centered">
           <h2 id="agents-title">Keep the harness you know.</h2>
@@ -160,7 +185,7 @@ const showcases = [
       <div class="landing-container">
         <div class="section-heading centered">
           <h2 id="connect-title">Step away. Stay connected.</h2>
-          <p>Open the phone icon in Agentaps and scan its QR code. Keep the desktop app running and take the conversation with you.</p>
+          <p>Scan the QR code from the phone icon in Agentaps. Keep the desktop app running and unlock your browser with a passkey or passphrase to send prompts and approve requests.</p>
         </div>
         <RemoteDemo />
         <div class="connect-actions">
@@ -197,7 +222,7 @@ const showcases = [
               </div>
             ))}
           </div>
-          <p class="release-note">Latest release: <a class="csk-text-link" href={`${repository}/releases/tag/v${version}`} data-release-link>Agentaps {version}</a></p>
+          <p class="release-note">Latest release · <a class="csk-text-link" href={releaseNotes} data-release-link><span data-release-label>Agentaps {version}</span></a></p>
           <div class="source-install">
             <TerminalFrame class="terminal" title="terminal">
               <pre class="csk-terminal__body"><code><span class="prompt">$</span> cargo install agentaps --locked</code></pre>
@@ -313,11 +338,10 @@ const showcases = [
       if (published !== Object.keys(patterns).length || !release.tag_name || !release.html_url) return;
       const version = release.tag_name.replace(/^v/, '');
       for (const link of document.querySelectorAll<HTMLAnchorElement>('[data-release-link]')) {
-        link.textContent = `Agentaps ${version}`;
         link.href = release.html_url;
       }
       for (const label of document.querySelectorAll('[data-release-label]')) {
-        label.textContent = `Get Agentaps ${version}`;
+        label.textContent = `Agentaps ${version}`;
       }
     });
   });

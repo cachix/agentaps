@@ -1,7 +1,18 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="16" fill="#10151c"/>
-  <rect x="9" y="9" width="46" height="46" rx="12" fill="#202a36" stroke="#688bac"/>
-  <rect x="17" y="18" width="30" height="8" rx="4" fill="#8fc5ec"/>
-  <rect x="17" y="29" width="21" height="8" rx="4" fill="#8fc5ec" opacity=".75"/>
-  <rect x="17" y="40" width="26" height="8" rx="4" fill="#8fc5ec" opacity=".5"/>
+  <title>Agentaps</title>
+  <style>
+    @media (prefers-color-scheme: dark) {
+      .top { fill: #659bff; }
+      .right { fill: #91dcff; }
+    }
+  </style>
+  <defs>
+    <path id="agent" fill-rule="evenodd" d="
+      M16 17A16 16 0 0 1 48 17Q48 19 46 20L34 27Q32 28 30 27L18 20Q16 19 16 17Z
+      M24.7 14v3.2a2.4 2.4 0 0 0 4.8 0v-3.2a2.4 2.4 0 0 0 -4.8 0Z
+      M34.5 14v3.2a2.4 2.4 0 0 0 4.8 0v-3.2a2.4 2.4 0 0 0 -4.8 0Z"/>
+  </defs>
+  <use href="#agent" class="top" fill="#1649d6"/>
+  <use href="#agent" class="right" fill="#61b6f9" transform="rotate(120 32 32)"/>
+  <use href="#agent" fill="#417bf6" transform="rotate(240 32 32)"/>
 </svg>

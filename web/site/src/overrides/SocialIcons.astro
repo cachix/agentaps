@@ -3,7 +3,13 @@ import Navbar from '@cachix/site-kit/starlight/Navbar.astro';
 ---
 
 <Navbar blog={false}>
-  {Astro.url.pathname !== '/' && (
+  {Astro.url.pathname === '/' ? (
+    <Fragment slot="before">
+      <a class="csk-navbar-link" href="#workspace">Workspace</a>
+      <a class="csk-navbar-link" href="#agents">Agents</a>
+      <a class="csk-navbar-link" href="#downloads">Downloads</a>
+    </Fragment>
+  ) : (
     <a slot="before" class="csk-navbar-link" href="/connect/" data-astro-reload>Remote Control</a>
   )}
 </Navbar>

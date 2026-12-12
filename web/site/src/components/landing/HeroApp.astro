@@ -55,7 +55,7 @@ const scenes = [
 const script = scenes.map(({ id, turn }) => ({ id, ...turn }));
 ---
 
-<div class="hero-app" data-hero-app data-states={scenes.map(({ id }) => id).join(' ')} data-state={scenes[0].id} data-script={JSON.stringify(script)}>
+<div class="demo-split hero-app" data-hero-app data-states={scenes.map(({ id }) => id).join(' ')} data-state={scenes[0].id} data-script={JSON.stringify(script)}>
   <TerminalFrame class="app-frame" title="Agentaps">
     <div class="app">
       <MockSidebar targets={scenes.map(({ id }) => id)} />
@@ -80,6 +80,11 @@ const script = scenes.map(({ id, turn }) => ({ id, ...turn }));
       </div>
     </div>
   </TerminalFrame>
+  <div class="demo-controls" role="group" aria-label="Example sessions">
+    {scenes.map(({ id, name }) => (
+      <button type="button" class="csk-button demo-chip" data-variant="secondary" data-state-target={id}>{name}</button>
+    ))}
+  </div>
 </div>
 
 <script>

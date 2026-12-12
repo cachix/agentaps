@@ -3,7 +3,7 @@ const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
 ---
 
 <a href={siteTitleHref} class="agentaps-site-title" aria-label={`${siteTitle} home`}>
-  <img src="/favicon.svg" alt="" width="28" height="28" />agentaps
+  <img src="/favicon.svg" alt="" width="34" height="34" />{siteTitle}
 </a>
 
 <style>
@@ -12,7 +12,7 @@ const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
     color: var(--sl-color-white);
     display: flex;
     font-size: 1.3rem;
-    font-weight: 600;
+    font-weight: 700;
     gap: 0.55rem;
     letter-spacing: -0.05em;
     text-decoration: none;
@@ -21,7 +21,7 @@ const { siteTitle, siteTitleHref } = Astro.locals.starlightRoute;
 
   .agentaps-site-title img {
     display: block;
-    height: 1.75rem;
-    width: 1.75rem;
+    height: 2.125rem;
+    width: 2.125rem;
   }
 </style>
