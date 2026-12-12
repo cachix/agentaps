@@ -2896,6 +2896,7 @@ fn verify_project_session_sidebar(
     workspace: &Entity<Workspace>,
     cx: &mut gpui_kit::VisualTestContext,
 ) {
+    use gpui_kit::test::TestWindowExt as _;
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| {
             let agent = |id, title: &str, archived| {
@@ -3087,7 +3088,37 @@ fn verify_project_session_sidebar(
             );
             this.sidebar_active_only = false;
             assert!(ids(this, "missing").is_empty());
+            this.sidebar_hidden = false;
+            for (agent, number) in this.projects[0].agents.iter_mut().zip([45, 93]) {
+                agent.config.pull_requests = vec![crate::session::PullRequestRef {
+                    owner: "owner".into(),
+                    repo: "project".into(),
+                    number,
+                }];
+            }
+            cx.notify();
         });
+        for nested in [true, false] {
+            workspace.update(cx, |this, cx| this.set_nested_sidebar(nested, cx));
+            window.render_frame(cx);
+            assert_eq!(
+                window.find(("session-pr", 401u64)).label(),
+                Some("owner/project #45")
+            );
+            assert_eq!(
+                window.find(("session-pr", 402u64)).label(),
+                Some("owner/project #93")
+            );
+        }
+        workspace.update(cx, |this, cx| {
+            this.set_nested_sidebar(true, cx);
+            for agent in &mut this.projects[0].agents {
+                agent.config.pull_requests.clear();
+            }
+            cx.notify();
+        });
+        window.render_frame(cx);
+        assert!(window.try_find(("session-pr", 401u64)).is_none());
     });
 }
 

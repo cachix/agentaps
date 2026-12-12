@@ -1,5 +1,4 @@
 use super::*;
-use crate::app::pull_requests::{PullRequest, State};
 #[cfg(test)]
 use gpui_kit::base::TestSupportExt as _;
 use gpui_kit::component::menu::ContextMenuExt;
@@ -76,21 +75,15 @@ fn sync_counts_badge(
 
 fn pull_request_badge(
     id: gpui_kit::ElementId,
-    requests: &[PullRequest],
-    stale: bool,
+    mut requests: Vec<SessionPullRequest>,
     palette: theme::Palette,
 ) -> impl IntoElement {
-    if let [request] = requests {
-        return pull_request_link(id, request, stale, palette).into_any_element();
+    let count = requests.len();
+    if count == 1 {
+        return pull_request_link(id, requests.remove(0), palette).into_any_element();
     }
 
-    let count = requests.len();
-    let tooltip = if stale {
-        format!("{count} branch pull requests · Last known status")
-    } else {
-        format!("{count} branch pull requests")
-    };
-    let requests = requests.to_vec();
+    let tooltip = format!("{count} pull requests linked in this session");
     Button::new(id)
         .ghost()
         .compact()
@@ -99,51 +92,21 @@ fn pull_request_badge(
         .label(format!("{count} PRs"))
         .accessibility_label(tooltip.clone())
         .tooltip(tooltip)
-        .dropdown_menu(move |mut menu, _, _| {
-            menu = menu.max_w(px(520.)).max_h(px(320.)).scrollable(true);
-            if stale {
-                menu = menu.label("Last known status");
-            }
-            for request in &requests {
-                let label = format!(
-                    "#{} · {} → {} · {}",
-                    request.number,
-                    request.status_label(),
-                    request.base_ref_name,
-                    request.title,
-                );
-                let url = request.url.clone();
-                menu = menu.item(PopupMenuItem::new(label).on_click(move |_, _, cx| {
-                    cx.open_url(&url);
-                }));
-            }
-            menu
-        })
+        .dropdown_menu(move |menu, _, _| pull_request_menu(menu, &requests))
         .into_any_element()
 }
 
 fn pull_request_link(
     id: gpui_kit::ElementId,
-    request: &PullRequest,
-    stale: bool,
+    request: SessionPullRequest,
     palette: theme::Palette,
 ) -> impl IntoElement {
-    let color = match request.state {
-        State::Open if request.is_draft => MUTED,
-        State::Open => STATUS_DONE,
-        State::Closed => STATUS_ERROR,
-        State::Merged => STATUS_QUESTION,
-    };
-    let state = request.status_label();
     let number = format!("#{}", request.number);
-    let freshness = if stale { " · Last known status" } else { "" };
-    let tooltip = format!(
-        "{state} PR {number} → {} · {}{freshness}",
-        request.base_ref_name, request.title
-    );
-    let url = request.url.clone();
+    let color = request.color;
+    let tooltip = request.label;
+    let url = request.url;
     let accessible_url = url.clone();
-    div()
+    let link = div()
         .id(id)
         .role(gpui_kit::accesskit::Role::Link)
         .aria_label(tooltip.clone())
@@ -166,13 +129,16 @@ fn pull_request_link(
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             cx.open_url(&url);
-        })
+        });
+    #[cfg(test)]
+    let link = link.test_support();
+    link
 }
 
-fn refresh_pull_request_item(view: Entity<Workspace>, project_index: usize) -> PopupMenuItem {
+fn refresh_pull_request_item(view: Entity<Workspace>, agent_id: u64) -> PopupMenuItem {
     PopupMenuItem::new("Refresh Pull Requests").on_click(move |_, window, cx| {
-        view.update(cx, |this, cx| {
-            this.refresh_project_pull_request(project_index, window, cx);
+        view.update(cx, |this, _| {
+            this.refresh_session_pull_requests(agent_id, window);
         });
     })
 }
@@ -303,7 +269,7 @@ impl Workspace {
                 .unwrap_or(usize::MAX);
             let row_group = format!("agent-row-{agent_id}");
             let show_agent_status = agent.has_sidebar_status();
-            let pull_requests = self.pull_requests.for_project(project);
+            let has_pull_requests = !agent.config.pull_requests.is_empty();
             let sync_counts = project
                 .sync_counts
                 .filter(|(ahead, behind)| *ahead > 0 || *behind > 0);
@@ -414,7 +380,7 @@ impl Workspace {
                         .when(!nested_sidebar, |title| {
                             title
                                 .max_w(relative(0.55))
-                                .when(pull_requests.is_none(), |title| title.flex_shrink_0())
+                                .when(!has_pull_requests, |title| title.flex_shrink_0())
                         })
                         .min_w(px(0.))
                         .overflow_hidden()
@@ -444,14 +410,13 @@ impl Workspace {
                                 Tooltip::new(tooltip.clone()).build(window, cx)
                             }),
                     )
-                    .when_some(pull_requests, |row, (requests, stale)| {
-                        row.child(pull_request_badge(
-                            ("session-pr", agent_id).into(),
-                            requests,
-                            stale,
-                            palette,
-                        ))
-                    })
+                })
+                .when(has_pull_requests, |row| {
+                    row.child(pull_request_badge(
+                        ("session-pr", agent_id).into(),
+                        self.session_pull_requests(agent),
+                        palette,
+                    ))
                 })
                 .when(show_sync_button, |row| {
                     row.child(
@@ -541,7 +506,7 @@ impl Workspace {
                         ),
                 );
             let view = cx.entity().clone();
-            let local = project.ssh_host.is_none();
+            let can_refresh = has_pull_requests && !archived && project.ssh_host.is_none();
             let row = row.context_menu(move |menu, _, cx| {
                 let target = view.read(cx).pane_layout.focused;
                 let session_view = view.clone();
@@ -556,8 +521,8 @@ impl Workspace {
                             });
                         }),
                 );
-                menu.when(local, |menu| {
-                    menu.item(refresh_pull_request_item(view.clone(), project_index))
+                menu.when(can_refresh, |menu| {
+                    menu.item(refresh_pull_request_item(view.clone(), agent_id))
                 })
             });
             if nested_sidebar {
@@ -743,17 +708,6 @@ impl Workspace {
                                 }),
                         ),
                 )
-                .when_some(
-                    self.pull_requests.for_project(project),
-                    |header, (requests, stale)| {
-                        header.child(pull_request_badge(
-                            ("project-pr", project_index).into(),
-                            requests,
-                            stale,
-                            palette,
-                        ))
-                    },
-                )
                 .when_some(sync_counts, |header, (ahead, behind)| {
                     header.child(
                         div()
@@ -805,16 +759,6 @@ impl Workspace {
                             this.open_picker(PickerStep::Agents { project_index }, window, cx);
                         })),
                 );
-            let header = if project.ssh_host.is_none() {
-                let view = cx.entity().clone();
-                header
-                    .context_menu(move |menu, _, _| {
-                        menu.item(refresh_pull_request_item(view.clone(), project_index))
-                    })
-                    .into_any_element()
-            } else {
-                header.into_any_element()
-            };
             project_list = project_list.child(
                 div()
                     .id(("project-group", project_index))

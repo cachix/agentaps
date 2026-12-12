@@ -1326,7 +1326,7 @@ impl Workspace {
         this.restore_panes(saved_layout, window, cx);
         this.refresh_branches(cx);
         this.pull_requests
-            .schedule(&this.projects, this.active_pull_request_project(window));
+            .schedule(&this.projects, this.active_pull_request_session(window));
         let background_executor = cx.background_executor().clone();
         cx.spawn_in(window, async move |this, cx| {
             let mut tick_interval = Duration::from_millis(25);
@@ -1349,13 +1349,13 @@ impl Workspace {
                         any(target_os = "linux", target_os = "macos")
                     ))]
                     this.close_exited_terminals(window, cx);
-                    let active_project = this.active_pull_request_project(window);
                     if last_branch_refresh.elapsed() >= Duration::from_secs(5) {
                         last_branch_refresh = Instant::now();
                         this.refresh_branches(cx);
-                        this.pull_requests.schedule(&this.projects, active_project);
+                        this.pull_requests
+                            .schedule(&this.projects, this.active_pull_request_session(window));
                     }
-                    if this.pull_requests.poll(&this.projects, active_project) {
+                    if this.pull_requests.poll() {
                         cx.notify();
                     }
                     this.view.displayed_session().and_then(|session| {
@@ -1843,6 +1843,7 @@ impl Workspace {
             session_id: None,
             model: None,
             context: None,
+            pull_requests: Vec::new(),
             messages: Vec::new(),
             available_commands: Vec::new(),
             pending_prompts: Vec::new(),

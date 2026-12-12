@@ -19,6 +19,66 @@ const CHAT_COLUMN_WIDTH: f32 = 760.;
 const CHAT_CONTENT_INSET: f32 = 22.;
 const MESSAGE_IMAGE_HEIGHT: f32 = 240.;
 
+struct SessionPullRequest {
+    number: i32,
+    url: String,
+    label: String,
+    color: u32,
+}
+
+fn pull_request_menu(
+    mut menu: gpui_kit::component::menu::PopupMenu,
+    requests: &[SessionPullRequest],
+) -> gpui_kit::component::menu::PopupMenu {
+    menu = menu.max_w(px(520.)).max_h(px(320.)).scrollable(true);
+    for request in requests {
+        let url = request.url.clone();
+        menu = menu.item(
+            PopupMenuItem::new(request.label.clone()).on_click(move |_, _, cx| {
+                cx.open_url(&url);
+            }),
+        );
+    }
+    menu
+}
+
+impl Workspace {
+    fn session_pull_requests(&self, agent: &AgentView) -> Vec<SessionPullRequest> {
+        use crate::app::pull_requests::State;
+
+        agent
+            .config
+            .pull_requests
+            .iter()
+            .map(|id| {
+                let mut label = id.label();
+                let mut color = MUTED;
+                if let Some((request, stale)) = self.pull_requests.details(id) {
+                    color = match request.state {
+                        State::Open if request.is_draft => MUTED,
+                        State::Open => STATUS_DONE,
+                        State::Closed => STATUS_ERROR,
+                        State::Merged => STATUS_QUESTION,
+                    };
+                    let freshness = if stale { " · Last known status" } else { "" };
+                    label = format!(
+                        "{label} · {} → {} · {}{freshness}",
+                        request.status_label(),
+                        request.base_ref_name,
+                        request.title
+                    );
+                }
+                SessionPullRequest {
+                    number: id.number,
+                    url: id.url(),
+                    label,
+                    color,
+                }
+            })
+            .collect()
+    }
+}
+
 fn status_dot(color: u32, palette: theme::Palette) -> Div {
     div().size(px(7.)).rounded_full().bg(palette.color(color))
 }

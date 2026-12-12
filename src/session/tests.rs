@@ -195,6 +195,7 @@ pub(crate) fn agent(protocol: ProtocolVersion) -> SessionController {
             session_id: None,
             model: None,
             context: None,
+            pull_requests: Vec::new(),
             messages: Vec::new(),
             available_commands: Vec::new(),
             pending_prompts: Vec::new(),
@@ -212,6 +213,51 @@ pub(crate) fn agent(protocol: ProtocolVersion) -> SessionController {
     agent.status = Status::Working;
     agent.active_work = true;
     agent
+}
+
+#[test]
+fn pull_requests_follow_completed_replies_snapshots_and_forks() {
+    let mut session = agent(ProtocolVersion::V2);
+    let update = |session: &mut SessionController, text| {
+        session.handle_update(&json!({"params":{"sessionId":"session-1","update":{
+            "sessionUpdate":"agent_message_chunk","messageId":"agent-1",
+            "content":{"type":"text","text":text}
+        }}}));
+    };
+    update(&mut session, "https://github.com/owner/project/pull/4");
+    assert!(session.config.pull_requests.is_empty());
+    update(&mut session, "5");
+    session.handle_update(&json!({"params":{"sessionId":"session-1","update":{
+        "sessionUpdate":"state_update","state":"idle","stopReason":"end_turn"
+    }}}));
+    assert_eq!(session.config.pull_requests[0].number, 45);
+
+    session.log(Role::Agent, "https://github.com/owner/project/pull/46");
+    session.finish_turn(Status::Done);
+    assert_eq!(session.config.pull_requests.len(), 2);
+    let fork = session.fork_config(2, 0).unwrap();
+    assert_eq!(fork.pull_requests, session.config.pull_requests[..1]);
+    assert!(session.reset_config(3, Vec::new()).pull_requests.is_empty());
+
+    let saved = serde_json::to_string(&session.snapshot()).unwrap();
+    assert!(!saved.contains("https://"));
+    let restored = SessionController::new(
+        serde_json::from_str(&saved).unwrap(),
+        ImageStore::for_tests(),
+    );
+    assert_eq!(restored.config.pull_requests, session.config.pull_requests);
+}
+
+#[test]
+fn replay_discovers_links_in_sessions_saved_before_pr_tracking() {
+    let mut session = agent(ProtocolVersion::V1);
+    session.restoring = Some(RestoreMode::Load);
+    session.handle_update(&json!({"params":{"sessionId":"session-1","update":{
+        "sessionUpdate":"agent_message_chunk",
+        "content":{"type":"text","text":"https://github.com/owner/project/pull/50"}
+    }}}));
+    session.handle_message(Path::new("/"), &json!({"id":2,"result":{}}));
+    assert_eq!(session.config.pull_requests[0].number, 50);
 }
 
 #[test]

@@ -933,6 +933,7 @@ mod tests {
                 session_id: None,
                 model: None,
                 context: None,
+                pull_requests: Vec::new(),
                 messages: Vec::new(),
                 available_commands: Vec::new(),
                 pending_prompts: Vec::new(),

@@ -162,6 +162,8 @@ pub struct AgentConfig {
     pub model: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub context: Option<(u64, u64)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub pull_requests: Vec<crate::session::PullRequestRef>,
     // Conversation text belongs to the harness. These fields are transient UI state.
     #[serde(skip)]
     pub messages: Vec<ChatEntry>,
