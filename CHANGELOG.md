@@ -20,6 +20,7 @@ Notable changes to Agentaps are recorded here.
 
 ### Fixed
 
+- Count pending tool permission requests in the desktop sidebar's question badge and keep those sessions visible in the Active filter.
 - Restore Linux AppImage builds by correcting the launcher's executable permissions during packaging.
 - Let Ubuntu 26.04 DEB builds and install checks recover from temporary package mirror errors.
 - Let Agentaps start from the Linux development shell when the host's Mesa Vulkan drivers require a newer glibc.

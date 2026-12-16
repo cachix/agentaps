@@ -268,6 +268,7 @@ impl Workspace {
                 .position(|id| *id == agent_id)
                 .unwrap_or(usize::MAX);
             let row_group = format!("agent-row-{agent_id}");
+            let pending = agent.pending_request_count();
             let show_agent_status = agent.has_sidebar_status();
             let has_pull_requests = !agent.config.pull_requests.is_empty();
             let sync_counts = project
@@ -434,7 +435,7 @@ impl Workspace {
                         .group_hover(row_group.clone(), |style| style.visible()),
                     )
                 })
-                .when(!agent.elicitations.is_empty(), |row| {
+                .when(pending > 0, |row| {
                     row.child(
                         div()
                             .flex_shrink_0()
@@ -443,7 +444,7 @@ impl Workspace {
                             .px_1()
                             .text_xs()
                             .text_color(palette.color(STATUS_QUESTION))
-                            .child(format!("{} ?", agent.elicitations.len())),
+                            .child(format!("{pending} ?")),
                     )
                 })
                 .when(show_agent_status, |row| {

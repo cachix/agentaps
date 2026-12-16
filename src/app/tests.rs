@@ -3067,7 +3067,24 @@ fn verify_project_session_sidebar(
                 error: None,
             });
             assert_eq!(ids(this, ""), vec![404], "pending questions show a status");
+            let project = &mut this.projects[1];
+            project.agents[0].handle_message(
+                &project.path,
+                &json!({"id":2,"method":"session/request_permission","params":{
+                    "sessionId":"session-1",
+                    "options":[{"optionId":"allow","name":"Allow"}]
+                }}),
+            );
+            assert_eq!(this.projects[1].agents[0].pending_request_count(), 2);
             this.projects[1].agents[0].elicitations.clear();
+            assert_eq!(this.projects[1].agents[0].pending_request_count(), 1);
+            assert_eq!(
+                ids(this, ""),
+                vec![404],
+                "pending permission shows a status"
+            );
+            this.projects[1].agents[0].permissions.clear();
+            assert_eq!(this.projects[1].agents[0].pending_request_count(), 0);
             assert!(
                 ids(this, "").is_empty(),
                 "resolved status leaves active results"
