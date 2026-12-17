@@ -15,8 +15,12 @@ impl AgentView {
         }
     }
 
+    pub(super) fn pending_request_count(&self) -> usize {
+        self.elicitations.len() + self.permissions.len()
+    }
+
     pub(super) fn has_sidebar_status(&self) -> bool {
-        self.status != Status::Idle || !self.elicitations.is_empty()
+        self.status != Status::Idle || self.pending_request_count() > 0
     }
 
     pub(super) fn supports_compaction(&self) -> bool {

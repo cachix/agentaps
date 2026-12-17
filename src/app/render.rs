@@ -84,7 +84,7 @@ fn status_dot(color: u32, palette: theme::Palette) -> Div {
 }
 
 fn status_badge(agent: &AgentView, palette: theme::Palette) -> impl IntoElement {
-    let pending = agent.elicitations.len();
+    let pending = agent.pending_request_count();
     let color = if pending > 0 {
         STATUS_QUESTION
     } else {

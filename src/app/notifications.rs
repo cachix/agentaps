@@ -29,7 +29,7 @@ impl Workspace {
             let agent = &self.projects[location.project_index].agents[location.agent_index];
             Attention {
                 finished: agent.status == Status::Done,
-                requests: agent.elicitations.len() + agent.permissions.len(),
+                requests: agent.pending_request_count(),
             }
         })
     }
