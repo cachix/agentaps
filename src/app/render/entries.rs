@@ -85,7 +85,12 @@ fn chat_rows(
                 });
             }
         } else {
-            if !entry.text.is_empty() || !entry.images.is_empty() {
+            let covered_by_form = entry.role == Role::Agent
+                && entry.images.is_empty()
+                && agent.elicitations.iter().any(|form| {
+                    matches!(&form.codex_echo, Some((row, text)) if *row == index && *text == entry.text)
+                });
+            if !covered_by_form && (!entry.text.is_empty() || !entry.images.is_empty()) {
                 (entry.role as u8).hash(&mut hasher);
                 text_signature(&entry.text, &mut hasher);
                 entry.images.hash(&mut hasher);
@@ -97,7 +102,7 @@ fn chat_rows(
             index += 1;
         }
     }
-    if rows.is_empty() {
+    if rows.is_empty() && agent.elicitations.is_empty() {
         rows.push(ChatRow {
             kind: ChatRowKind::Empty,
             signature: u64::from(agent.status == Status::Connecting),
@@ -787,13 +792,15 @@ impl Workspace {
                     .text_color(palette.color(STATUS_QUESTION))
                     .child(format!("QUESTION FROM {}", agent.name)),
             )
-            .child(
-                div()
-                    .mt_1()
-                    .text_sm()
-                    .text_color(palette.color(TEXT))
-                    .child(question.message.clone()),
-            )
+            .when_some(question.display_message(), |card, message| {
+                card.child(
+                    div()
+                        .mt_1()
+                        .text_sm()
+                        .text_color(palette.color(TEXT))
+                        .child(message.to_owned()),
+                )
+            })
             .child(fields)
             .when_some(question.error.as_ref(), |card, error| {
                 card.child(
@@ -946,6 +953,37 @@ mod tests {
             },
             ImageStore::for_tests(),
         )
+    }
+
+    #[test]
+    fn pending_form_only_hides_its_own_question_until_answered() {
+        let mut agent = agent();
+        let empty = HashSet::new();
+        let rows = |agent: &AgentView| {
+            chat_rows(agent, &empty, &empty, &empty, &empty, false, true)
+                .into_iter()
+                .map(|row| row.kind)
+                .collect::<Vec<_>>()
+        };
+        agent.log(Role::Agent, "Which color?");
+        agent.elicitations.push(Elicitation {
+            request_id: json!(1),
+            message: "Which color?".into(),
+            fields: Vec::new(),
+            error: None,
+            codex_echo: Some((0, "Which color?".into())),
+        });
+        assert_eq!(rows(&agent), [ChatRowKind::Elicitation(0)]);
+        agent.log(Role::Agent, "Which color?");
+        assert_eq!(
+            rows(&agent),
+            [ChatRowKind::Message(1), ChatRowKind::Elicitation(0)]
+        );
+        agent.elicitations.clear();
+        assert_eq!(
+            rows(&agent),
+            [ChatRowKind::Message(0), ChatRowKind::Message(1)]
+        );
     }
 
     #[test]

@@ -3063,6 +3063,7 @@ fn verify_project_session_sidebar(
             this.projects[1].agents[0].elicitations.push(Elicitation {
                 request_id: json!(1),
                 message: "Needs attention".into(),
+                codex_echo: None,
                 fields: Vec::new(),
                 error: None,
             });
