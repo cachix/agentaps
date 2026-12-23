@@ -18,8 +18,6 @@ const ADDRESS_ENV: &str = "AGENTAPS_CONTROL_ADDR";
 const TOKEN_ENV: &str = "AGENTAPS_CONTROL_AUTH";
 const TIMEOUT: Duration = Duration::from_secs(10);
 const SESSION_SKILL: &str = include_str!("../skills/agentaps/SKILL.md");
-/// Every version of the skill starts like this, also those in older conversations.
-const SESSION_SKILL_OPENING: &str = "---\nname: agentaps\ndescription: ";
 const SESSION_SKILL_URI: &str = "agentaps://skills/agentaps/SKILL.md";
 const NEW_SESSION_HELP: &str = "Usage: agentaps new-session [--no-open] [--json]\n\n  --no-open  Create the session without opening a desktop pane\n  --json     Print the Agentaps session ID as JSON\n  -h, --help Show this help";
 
@@ -62,10 +60,18 @@ pub(crate) fn skill_system_prompt() -> serde_json::Value {
 
 pub(crate) fn is_skill_context(block: &serde_json::Value) -> bool {
     (block["type"] == "resource" && block["resource"]["uri"] == SESSION_SKILL_URI)
-        || (block["type"] == "text"
-            && block["text"]
-                .as_str()
-                .is_some_and(|text| text.starts_with(SESSION_SKILL_OPENING)))
+        || (block["type"] == "text" && block["text"].as_str().is_some_and(is_skill_text))
+}
+
+/// Every version of the skill starts like this, also those in older conversations.
+/// Windows builds can embed it with CRLF line endings, which `lines` accepts.
+fn is_skill_text(text: &str) -> bool {
+    let mut lines = text.lines();
+    lines.next() == Some("---")
+        && lines.next() == Some("name: agentaps")
+        && lines
+            .next()
+            .is_some_and(|line| line.starts_with("description: "))
 }
 
 /// Older adapters can replay the injected resource as a URI and context in text chunks.
@@ -523,6 +529,9 @@ mod tests {
         assert!(is_skill_context(&text(SESSION_SKILL)));
         assert!(is_skill_context(&text(
             "---\nname: agentaps\ndescription: Older\n---\n\nOlder instructions"
+        )));
+        assert!(is_skill_context(&text(
+            "---\r\nname: agentaps\r\ndescription: Built on Windows\r\n---\r\n"
         )));
         assert!(!is_skill_context(&text("What does the agentaps skill do?")));
     }
