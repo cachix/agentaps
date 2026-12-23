@@ -183,6 +183,8 @@ pub struct AgentConfig {
     pub fork_pending: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fork_source: Option<ForkSource>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub thread: Option<ThreadLink>,
 }
 
 impl AgentConfig {
@@ -194,6 +196,23 @@ impl AgentConfig {
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
         self.custom_title = (!title.is_empty()).then_some(title);
     }
+}
+
+/// Marks a session that another session started to do a piece of work.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ThreadLink {
+    /// The session that started this one and receives its reports.
+    pub parent: u64,
+    /// The parent gave this thread work and has not heard back yet.
+    #[serde(default)]
+    pub report_due: bool,
+    /// What the parent has been told since the thread last ran: a state, or the
+    /// IDs of its requests for input.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reported: Vec<String>,
+    /// When a thread that stopped after a request for input counts as finished.
+    #[serde(skip)]
+    pub settles_at: Option<std::time::Instant>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

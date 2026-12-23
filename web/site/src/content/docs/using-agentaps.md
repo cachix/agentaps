@@ -62,3 +62,21 @@ Agents running locally in Agentaps can invoke `agentaps new-session` from their 
 
 Use `agentaps new-session --no-open` to create an empty session in the sidebar while keeping desktop layout and focus. Add `--json` to either mode for machine-readable output such as `{"session_id":123}`.
 
+## Split work into threads
+
+Ask a local agent to split work into threads, and it can start a separate session for each piece. Each thread is a normal session in the sidebar with the same project and agent command, so you can open it, answer its questions, and send it messages. The session that started the threads forms a space with them: when a thread finishes, fails, or needs your input, Agentaps sends that session a report. Work you give a thread yourself is not reported.
+
+Agents use these commands from their shell tools:
+
+| Command | Effect |
+| --- | --- |
+| `agentaps thread start --title <title> <task>` | Start a thread on a task without changing desktop focus |
+| `agentaps thread list` | List the threads this session started and their states |
+| `agentaps thread read <id>` | Print a thread's state and last reply |
+| `agentaps thread read <id> <first> [<last>]` | Print a range of turns, each one a message to the thread and its reply |
+| `agentaps thread send <id> <message>` | Give a thread more work |
+
+Turns count from 1, or back from the end when negative: `read 12 -3` prints the last three turns and `read 12 1 -1` the whole conversation. Tool calls and thoughts are left out, and long texts are shortened when you read several turns.
+
+Use `-` as the task or message to read it from standard input, and `--json` for machine-readable output. A session can only reach the threads it started, and a thread cannot start threads. Every thread loads its own context, including your agent's instructions, plugins, and connectors, so threads suit larger pieces of work. Threads share the project folder, so ask for separate Git worktrees when several of them change files.
+

@@ -19,6 +19,12 @@ pub enum Event {
         open: bool,
         reply: Sender<Result<u64, String>>,
     },
+    Thread {
+        agent_id: u64,
+        connection_id: u64,
+        request: crate::cli::ThreadRequest,
+        reply: Sender<Result<Value, String>>,
+    },
     Message {
         agent_id: u64,
         connection_id: u64,
@@ -45,6 +51,11 @@ impl Event {
                 ..
             }
             | Self::NewSession {
+                agent_id,
+                connection_id,
+                ..
+            }
+            | Self::Thread {
                 agent_id,
                 connection_id,
                 ..
@@ -354,7 +365,9 @@ mod tests {
                 assert_eq!(value["result"]["protocolVersion"], 1);
             }
             Event::Disconnected { reason, .. } => panic!("Disconnected before reply: {reason}"),
-            Event::NewSession { .. } => panic!("Unexpected new session request"),
+            Event::NewSession { .. } | Event::Thread { .. } => {
+                panic!("Unexpected session control request")
+            }
         }
     }
 

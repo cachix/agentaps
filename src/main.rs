@@ -45,6 +45,12 @@ fn main() -> std::process::ExitCode {
     }
     if std::env::args_os()
         .nth(1)
+        .is_some_and(|arg| arg == "thread")
+    {
+        return cli::run_thread(std::env::args_os().skip(2));
+    }
+    if std::env::args_os()
+        .nth(1)
         .is_some_and(|arg| arg == "toggle")
     {
         return cli::run_toggle(std::env::args_os().skip(2));

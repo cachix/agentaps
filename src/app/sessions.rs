@@ -173,6 +173,7 @@ impl Workspace {
 
         let mut archived = source.snapshot();
         archived.archived = true;
+        archived.thread = None;
         self.projects[session.project_index].agents[session.agent_index] =
             AgentView::new(archived, self.images.clone());
         let agent_index = self.projects[target_project_index].agents.len();
@@ -180,6 +181,15 @@ impl Workspace {
             .agents
             .push(AgentView::new(config, self.images.clone()));
         self.next_agent_id += 1;
+        for thread in self
+            .projects
+            .iter_mut()
+            .flat_map(|project| &mut project.agents)
+            .filter_map(|agent| agent.config.thread.as_mut())
+            .filter(|thread| thread.parent == old_id)
+        {
+            thread.parent = new_id;
+        }
         if let Some(id) = self.sidebar_order.iter_mut().find(|id| **id == old_id) {
             *id = new_id;
         }
@@ -284,6 +294,7 @@ impl Workspace {
         let mut archived = agent.snapshot();
         archived.id = self.next_agent_id;
         archived.archived = true;
+        archived.thread = None;
         let path = self.projects[project_index].path.clone();
         if let Err(error) = self.projects[project_index].agents[agent_index]
             .controller
@@ -871,6 +882,14 @@ impl Workspace {
                             reply.send(Err("Calling session is archived or unavailable".into()));
                     }
                 }
+                Event::Thread {
+                    agent_id,
+                    request,
+                    reply,
+                    ..
+                } => {
+                    let _ = reply.send(self.handle_thread_request(agent_id, request, cx));
+                }
                 Event::Message {
                     agent_id, value, ..
                 } => {
@@ -928,6 +947,7 @@ impl Workspace {
             self.mark_displayed_agent_viewed();
         }
         self.poll_completions(window, cx);
+        changed |= self.report_threads();
         for project in &mut self.projects {
             for agent in &mut project.agents {
                 if agent.config.archived {

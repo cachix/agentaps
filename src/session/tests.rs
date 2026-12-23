@@ -205,6 +205,7 @@ pub(crate) fn agent(protocol: ProtocolVersion) -> SessionController {
             session_has_activity: false,
             fork_pending: false,
             fork_source: None,
+            thread: None,
         },
         ImageStore::for_tests(),
     );
@@ -1569,8 +1570,8 @@ fn harness_history_reloads_after_restart() {
                 crate::acp::Event::Disconnected { reason, .. } => {
                     panic!("Harness disconnected: {reason}")
                 }
-                crate::acp::Event::NewSession { .. } => {
-                    panic!("Unexpected new session request from harness")
+                crate::acp::Event::NewSession { .. } | crate::acp::Event::Thread { .. } => {
+                    panic!("Unexpected session control request from harness")
                 }
             }
             assert_ne!(

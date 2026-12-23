@@ -615,6 +615,7 @@ fn zoom_shortcuts_and_menu_actions_change_the_font_scale(cx: &mut gpui_kit::Test
     cx.update(|_, cx| restored.update(cx, |this, _| this.persistence.wait().unwrap()));
     mobile::verify_session_switching_and_mobile_routing(&restored, temp.path(), cx);
     verify_cli_new_session(&restored, temp.path(), cx);
+    verify_threads(&restored, temp.path(), cx);
     #[cfg(unix)]
     verify_context_compaction(&restored, temp.path(), cx);
     verify_resets_and_folder_moves_preserve_harness_references(&restored, temp.path(), cx);
@@ -1004,6 +1005,401 @@ fn v1_tool_updates_replace_the_same_call_and_keep_approval_status() {
         tool.messages[0].text,
         "cat README.md · completed\noutput text"
     );
+}
+
+fn verify_threads(
+    workspace: &Entity<Workspace>,
+    path: &Path,
+    cx: &mut gpui_kit::VisualTestContext,
+) {
+    use crate::cli::ThreadRequest;
+
+    let ask = |this: &mut Workspace,
+               caller: u64,
+               request: ThreadRequest,
+               window: &mut Window,
+               cx: &mut Context<Workspace>| {
+        let connection_id = this
+            .agent_mut(caller)
+            .unwrap()
+            .0
+            .connection
+            .as_ref()
+            .unwrap()
+            .id;
+        let (reply, result) = mpsc::channel();
+        this.events_tx
+            .send(Event::Thread {
+                agent_id: caller,
+                connection_id,
+                request,
+                reply,
+            })
+            .unwrap();
+        this.poll_events(window, cx);
+        result.try_recv().unwrap()
+    };
+    let reports = |this: &mut Workspace| {
+        std::mem::take(&mut this.agent_mut(1).unwrap().0.config.pending_prompts)
+            .into_iter()
+            .map(|prompt| prompt.text)
+            .collect::<Vec<_>>()
+    };
+
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            let command: Vec<String> = if cfg!(windows) {
+                vec!["cmd".into(), "/c".into(), "pause > nul".into()]
+            } else {
+                vec!["/bin/sh".into(), "-c".into(), "cat > /dev/null".into()]
+            };
+            // Working sessions keep reports queued, where this test can read them.
+            let mut parent = test_agent(ProtocolVersion::V2);
+            parent.config.command = command.clone();
+            parent.active_work = true;
+            parent.status = Status::Working;
+            parent.connection = Some(
+                Connection::spawn(1, &command, path, None, None, this.events_tx.clone()).unwrap(),
+            );
+            this.projects = vec![ProjectView {
+                path: path.to_owned(),
+                ssh_host: None,
+                branch: "main".into(),
+                sync_counts: None,
+                agents: vec![AgentView {
+                    controller: parent,
+                    elicitations: Vec::new(),
+                }],
+            }];
+            this.next_agent_id = 300;
+            this.sidebar_order = vec![1];
+            this.set_view(
+                WorkspaceView::Conversation(SessionLocation {
+                    project_index: 0,
+                    agent_index: 0,
+                }),
+                window,
+                cx,
+            );
+
+            let start = |title: &str, task: &str| ThreadRequest::Start {
+                title: title.into(),
+                task: task.into(),
+            };
+            assert!(ask(this, 1, start(" ", "Task"), window, cx).is_err());
+            assert_eq!(
+                ask(
+                    this,
+                    1,
+                    start("Fix export", "Fix the Safari export"),
+                    window,
+                    cx
+                ),
+                Ok(json!({"id": 300}))
+            );
+            assert_eq!(this.view.displayed_session().unwrap().agent_index, 0);
+            let thread = &this.projects[0].agents[1];
+            assert_eq!(thread.config.command, command);
+            assert_eq!(thread.config.session_title(), Some("Fix export"));
+            assert_eq!(
+                thread.config.pending_prompts[0].text,
+                "Fix the Safari export"
+            );
+            assert_eq!(
+                ask(this, 1, ThreadRequest::List, window, cx),
+                Ok(json!([{"id": 300, "title": "Fix export", "state": "working"}]))
+            );
+            assert!(reports(this).is_empty());
+            assert!(
+                ask(this, 300, start("Nested", "Task"), window, cx).is_err(),
+                "a thread can't start threads"
+            );
+            for request in [
+                ThreadRequest::Read { id: 1, turns: None },
+                ThreadRequest::Send {
+                    id: 1,
+                    message: "Hello".into(),
+                },
+            ] {
+                assert!(ask(this, 300, request, window, cx).is_err());
+            }
+
+            // Connecting sends the task as the first prompt.
+            let connected = |this: &mut Workspace| {
+                let thread = this.agent_mut(300).unwrap().0;
+                thread.protocol = Some(ProtocolVersion::V2);
+                thread.session_id = Some("thread-session".into());
+                thread.status = Status::Idle;
+            };
+            connected(this);
+            this.poll_events(window, cx);
+            let thread = this.agent_mut(300).unwrap().0;
+            assert_eq!(
+                thread.config.active_prompt.as_deref(),
+                Some("Fix the Safari export")
+            );
+            assert!(thread.config.pending_prompts.is_empty());
+
+            // A request for input is reported once, and the result still follows.
+            thread.log(Role::User, "Fix the Safari export");
+            thread.permissions.push(Permission {
+                request_id: json!(1),
+                title: "Run the tests".into(),
+                description: Some("cargo test".into()),
+                options: Vec::new(),
+            });
+            this.poll_events(window, cx);
+            this.poll_events(window, cx);
+            let waiting = reports(this);
+            assert_eq!(waiting.len(), 1);
+            assert!(waiting[0].contains("waiting for the user's input"));
+            assert!(waiting[0].contains("Run the tests\ncargo test"));
+
+            // A second request while the first is open is reported on its own.
+            this.agent_mut(300)
+                .unwrap()
+                .0
+                .elicitations
+                .push(Elicitation {
+                    request_id: json!(2),
+                    message: "Which browser?".into(),
+                    fields: vec![ElicitationField {
+                        key: "safari".into(),
+                        title: "Only Safari".into(),
+                        description: None,
+                        required: true,
+                        schema: json!({"type": "boolean"}),
+                        kind: ElicitationFieldKind::Boolean(None),
+                    }],
+                    error: None,
+                    codex_echo: None,
+                });
+            this.poll_events(window, cx);
+            this.poll_events(window, cx);
+            let waiting = reports(this);
+            assert_eq!(waiting.len(), 1);
+            assert!(waiting[0].contains("Which browser?\n- Only Safari"));
+            assert!(!waiting[0].contains("Run the tests"));
+
+            let finish = |this: &mut Workspace, reply: &str| {
+                let thread = this.agent_mut(300).unwrap().0;
+                thread.permissions.clear();
+                thread.elicitations.clear();
+                thread.log(Role::Agent, reply);
+                thread.active_work = false;
+                thread.status = Status::Done;
+            };
+            let long_reply = "é".repeat(5000);
+            finish(this, &long_reply);
+            this.poll_events(window, cx);
+            assert!(
+                reports(this).is_empty(),
+                "the answer can still start a new turn"
+            );
+            let link = this.agent_mut(300).unwrap().0.config.thread.as_mut();
+            link.unwrap().settles_at = Some(Instant::now());
+            this.poll_events(window, cx);
+            this.poll_events(window, cx);
+            let finished = reports(this);
+            assert_eq!(finished.len(), 1);
+            assert!(finished[0].contains("thread 300 \"Fix export\", turn 1, finished"));
+            assert!(finished[0].contains("agentaps thread read 300"));
+            assert_eq!(finished[0].matches('é').count(), 4000);
+            assert_eq!(
+                ask(
+                    this,
+                    1,
+                    ThreadRequest::Read {
+                        id: 300,
+                        turns: None
+                    },
+                    window,
+                    cx
+                ),
+                Ok(json!({
+                    "id": 300, "title": "Fix export", "state": "finished", "turns": 1,
+                    "reply": long_reply
+                }))
+            );
+
+            let thread = this.agent_mut(300).unwrap().0;
+            let session = thread.config.session_id.replace("thread-session".into());
+            thread.status = Status::Connecting;
+            let read = ThreadRequest::Read {
+                id: 300,
+                turns: None,
+            };
+            let loading = ask(this, 1, read, window, cx).unwrap_err();
+            assert!(loading.contains("still loading"));
+            let thread = this.agent_mut(300).unwrap().0;
+            thread.config.session_id = session;
+            thread.status = Status::Done;
+
+            // Work the user gives a thread directly is not reported.
+            let thread = this.agent_mut(300).unwrap().0;
+            thread.start_prompt("From the user".into()).unwrap();
+            thread.log(Role::User, "From the user");
+            thread.log(Role::Agent, "Let me look");
+            thread.log(Role::Tool, "Read file");
+            finish(this, "Answer for the user");
+            // Agents can end a turn with an empty message.
+            this.agent_mut(300).unwrap().0.log(Role::Agent, "");
+            this.poll_events(window, cx);
+            assert!(reports(this).is_empty());
+
+            // The parent can still look up what happened, without the steps in between.
+            let mut read = |first: i64, last: i64| {
+                ask(
+                    this,
+                    1,
+                    ThreadRequest::Read {
+                        id: 300,
+                        turns: Some((first, last)),
+                    },
+                    window,
+                    cx,
+                )
+            };
+            let second =
+                json!({"turn": 2, "message": "From the user", "reply": "Answer for the user"});
+            assert_eq!(read(-1, -1).unwrap()["conversation"], json!([second]));
+            assert_eq!(
+                read(1, 1).unwrap()["conversation"][0]["reply"],
+                json!(long_reply)
+            );
+            let whole = read(-9, 9).unwrap();
+            assert_eq!(whole["turns"], 2);
+            assert_eq!(whole["conversation"][1], second);
+            let first = whole["conversation"][0]["reply"].as_str().unwrap();
+            assert_eq!(first.matches('é').count(), 4000);
+            assert!(first.contains("agentaps thread read 300 1 1"));
+            for (first, last) in [(3, -1), (2, 1), (1, -3)] {
+                assert!(read(first, last).is_err(), "{first} {last}");
+            }
+
+            let send = |message: &str| ThreadRequest::Send {
+                id: 300,
+                message: message.into(),
+            };
+            assert_eq!(
+                ask(this, 1, send("Add a test"), window, cx),
+                Ok(json!({"id": 300}))
+            );
+            let thread = this.agent_mut(300).unwrap().0;
+            assert_eq!(thread.config.active_prompt.as_deref(), Some("Add a test"));
+
+            // A report that is still due survives a restart.
+            let saved = serde_json::to_string(&thread.snapshot()).unwrap();
+            let restored: AgentConfig = serde_json::from_str(&saved).unwrap();
+            assert!(restored.thread.unwrap().report_due);
+
+            thread.disconnected("Agent disconnected".into());
+            this.poll_events(window, cx);
+            this.poll_events(window, cx);
+            let failed = reports(this);
+            assert_eq!(failed.len(), 1);
+            assert!(failed[0].contains("failed"));
+            assert!(failed[0].contains("Agent disconnected"));
+            assert!(!failed[0].contains("Answer for the user"));
+            assert!(ask(this, 1, send("Again"), window, cx).is_err());
+
+            // The interrupted turn continues after reconnecting, and its result follows.
+            connected(this);
+            this.poll_events(window, cx);
+            finish(this, "Added the test");
+            this.poll_events(window, cx);
+            let continued = reports(this);
+            assert_eq!(continued.len(), 1);
+            assert!(continued[0].contains("Added the test"));
+
+            // A v2 agent that rejects a prompt keeps accepting new ones.
+            ask(this, 1, send("Rejected"), window, cx).unwrap();
+            let thread = this.agent_mut(300).unwrap().0;
+            thread.controller.handle_message(
+                path,
+                &json!({"id": 9, "error": {"code": -32000, "message": "Rate limited"}}),
+            );
+            this.poll_events(window, cx);
+            let rejected = reports(this);
+            assert_eq!(rejected.len(), 1);
+            assert!(rejected[0].contains("failed.\n\nACP error: Rate limited"));
+
+            ask(this, 1, send("Again"), window, cx).unwrap();
+            ask(this, 1, send("Queued"), window, cx).unwrap();
+            assert!(reports(this).is_empty(), "new work follows the failure");
+            this.set_archived(0, 1, true, window, cx);
+            this.poll_events(window, cx);
+            let archived = reports(this);
+            assert_eq!(archived.len(), 1);
+            assert!(archived[0].contains("was archived"));
+            this.poll_events(window, cx);
+            assert!(reports(this).is_empty());
+            // Queued work runs once the user reopens the thread, so a report still follows.
+            let thread = this.agent_mut(300).unwrap().0;
+            let saved: AgentConfig = serde_json::from_value(json!(thread.snapshot())).unwrap();
+            let link = saved.thread.clone().unwrap();
+            assert!(link.report_due);
+            assert_eq!(link.reported, ["archived"]);
+            // Archived conversations are not loaded after a restart.
+            let controller = SessionController::new(saved, this.images.clone());
+            this.agent_mut(300).unwrap().0.controller = controller;
+            let read = ThreadRequest::Read {
+                id: 300,
+                turns: None,
+            };
+            let error = ask(this, 1, read, window, cx).unwrap_err();
+            assert!(error.contains("is archived"), "{error}");
+            assert_eq!(ask(this, 1, ThreadRequest::List, window, cx), Ok(json!([])));
+            assert!(ask(this, 1, send("Again"), window, cx).is_err());
+
+            // Reports that wait together reach the parent as one message, after the user's.
+            for (id, title) in [(400, "One"), (401, "Two")] {
+                let mut thread = test_agent(ProtocolVersion::V2);
+                thread.config.id = id;
+                thread.config.rename_session(title);
+                thread.config.thread = Some(crate::config::ThreadLink {
+                    parent: 1,
+                    report_due: true,
+                    ..Default::default()
+                });
+                thread.log(Role::User, "Task");
+                thread.log(Role::Agent, "Result");
+                thread.active_work = false;
+                thread.status = Status::Done;
+                this.projects[0].agents.push(AgentView {
+                    controller: thread,
+                    elicitations: Vec::new(),
+                });
+            }
+            let parent = this.agent_mut(1).unwrap().0;
+            parent.config.pending_prompts.push("From the user".into());
+            this.poll_events(window, cx);
+            let queued = reports(this);
+            assert_eq!(queued.len(), 2);
+            assert_eq!(queued[0], "From the user");
+            assert_eq!(queued[1].matches("Thread report from Agentaps").count(), 2);
+            assert!(queued[1].contains("\"One\"") && queued[1].contains("\"Two\""));
+
+            // Threads follow the session that started them to another folder.
+            this.projects.push(ProjectView {
+                path: path.join("elsewhere"),
+                ssh_host: None,
+                branch: "main".into(),
+                sync_counts: None,
+                agents: Vec::new(),
+            });
+            let parent = SessionLocation {
+                project_index: 0,
+                agent_index: 0,
+            };
+            this.move_session_to_project(parent, 1, window, cx);
+            let moved = this.projects[1].agents[0].config.id;
+            assert_ne!(moved, 1);
+            for thread in &this.projects[0].agents[1..] {
+                assert_eq!(thread.config.thread.as_ref().unwrap().parent, moved);
+            }
+        });
+    });
 }
 
 fn verify_cli_new_session(
