@@ -987,7 +987,7 @@ impl Workspace {
                 }
             }
             Some(UiRequest::Elicitation { request_id, params }) => {
-                match Elicitation::new(request_id.clone(), &params, window, cx) {
+                match Elicitation::new(request_id.clone(), &params, &agent.messages, window, cx) {
                     Ok(question) => agent.elicitations.push(question),
                     Err(message) => {
                         let _ = agent.send(json!({"jsonrpc":"2.0","id":request_id,"error":{"code":-32602,"message":message}}));

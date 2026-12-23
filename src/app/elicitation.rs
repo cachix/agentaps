@@ -6,6 +6,7 @@ pub(super) struct Elicitation {
     pub(super) message: String,
     pub(super) fields: Vec<ElicitationField>,
     pub(super) error: Option<String>,
+    pub(super) codex_echo: Option<(usize, String)>,
 }
 
 pub(super) struct ElicitationField {
@@ -30,10 +31,45 @@ pub(super) enum ElicitationFieldKind {
     Boolean(Option<bool>),
 }
 
+// Codex sends a Markdown copy just before the async form, without a shared ID.
+// Only hide that exact row while the form is open. Keep it in the transcript.
+fn codex_question_echo(params: &Value, messages: &[ChatEntry]) -> Option<(usize, String)> {
+    let last = messages.last()?;
+    if params["_meta"]["codex"]["delivery"] != "async"
+        || last.role != Role::Agent
+        || !last.images.is_empty()
+    {
+        return None;
+    }
+    let properties = params["requestedSchema"]["properties"].as_object()?;
+    let mut text = String::new();
+    for index in 0..properties.len() {
+        let Some(question) = properties.get(&format!("question_{index}")) else {
+            break;
+        };
+        if index > 0 {
+            text.push_str("\n\n");
+        }
+        text.push_str(question["title"].as_str()?);
+        if let Some(options) = question["oneOf"].as_array() {
+            for option in options {
+                // The adapter adds a choice for entering a custom answer.
+                if option["const"] == "None of the above" && option["description"].is_string() {
+                    continue;
+                }
+                text.push_str("\n- ");
+                text.push_str(option["title"].as_str()?);
+            }
+        }
+    }
+    (!text.is_empty() && last.text == text).then_some((messages.len() - 1, text))
+}
+
 impl Elicitation {
     pub(super) fn new(
         request_id: Value,
         params: &Value,
+        messages: &[ChatEntry],
         window: &mut Window,
         cx: &mut Context<Workspace>,
     ) -> Result<Self, String> {
@@ -76,11 +112,7 @@ impl Elicitation {
                         }
                     } else {
                         let default = property["default"].as_str().unwrap_or("").to_owned();
-                        let input = cx.new(|cx| {
-                            InputState::new(window, cx)
-                                .placeholder(title.clone())
-                                .default_value(default)
-                        });
+                        let input = cx.new(|cx| InputState::new(window, cx).default_value(default));
                         ElicitationFieldKind::Input(input)
                     }
                 }
@@ -89,11 +121,7 @@ impl Elicitation {
                         .as_number()
                         .map(ToString::to_string)
                         .unwrap_or_default();
-                    let input = cx.new(|cx| {
-                        InputState::new(window, cx)
-                            .placeholder(title.clone())
-                            .default_value(default)
-                    });
+                    let input = cx.new(|cx| InputState::new(window, cx).default_value(default));
                     ElicitationFieldKind::Input(input)
                 }
                 Some("boolean") => ElicitationFieldKind::Boolean(property["default"].as_bool()),
@@ -138,7 +166,7 @@ impl Elicitation {
             }
             fields.push(ElicitationField {
                 key: key.clone(),
-                title: property["title"].as_str().unwrap_or(key).to_owned(),
+                title,
                 description: property["description"].as_str().map(str::to_owned),
                 required: required.is_some_and(|names| names.iter().any(|name| name == key)),
                 schema: property.clone(),
@@ -147,6 +175,7 @@ impl Elicitation {
         }
         Ok(Self {
             request_id,
+            codex_echo: codex_question_echo(params, messages),
             message: params["message"]
                 .as_str()
                 .unwrap_or("Agent asks a question")
@@ -154,6 +183,19 @@ impl Elicitation {
             fields,
             error: None,
         })
+    }
+
+    pub(super) fn display_message(&self) -> Option<&str> {
+        let message = self.message.trim();
+        if message.is_empty()
+            || self
+                .fields
+                .first()
+                .is_some_and(|field| field.title.trim() == message)
+        {
+            return None;
+        }
+        Some(&self.message)
     }
 
     pub(super) fn content(&self, cx: &Context<Workspace>) -> Result<Value, String> {
@@ -275,6 +317,66 @@ mod tests {
             schema,
             kind: ElicitationFieldKind::Boolean(None),
         }
+    }
+
+    #[test]
+    fn matches_only_the_complete_codex_async_question_message() {
+        let mut params = json!({
+            "_meta": {"codex": {"delivery": "async"}},
+            "requestedSchema": {"properties": {
+                "question_0": {"title": "Which color?", "oneOf": [
+                    {"const": "Blue", "title": "Blue"},
+                    {"const": "Red", "title": "Red"},
+                    {"const": "None of the above", "title": "None of the above", "description": "Use the note field."}
+                ]},
+                "question_0_note": {"title": "Additional answer or note"},
+                "question_1": {"title": "Why?"}
+            }}
+        });
+        let text = "Which color?\n- Blue\n- Red\n\nWhy?";
+        let mut messages = [ChatEntry {
+            role: Role::Agent,
+            key: None,
+            text: text.into(),
+            images: Vec::new(),
+        }];
+        assert_eq!(
+            codex_question_echo(&params, &messages),
+            Some((0, text.into()))
+        );
+        messages[0].text.push_str(" Extra context");
+        assert_eq!(codex_question_echo(&params, &messages), None);
+        messages[0].text = text.into();
+        messages[0].role = Role::User;
+        assert_eq!(codex_question_echo(&params, &messages), None);
+        messages[0].role = Role::Agent;
+        params["_meta"] = Value::Null;
+        assert_eq!(codex_question_echo(&params, &messages), None);
+    }
+
+    #[test]
+    fn hides_message_repeated_by_first_field_even_with_a_note_field() {
+        let mut question = Elicitation {
+            request_id: json!(1),
+            message: "Which color?".into(),
+            codex_echo: None,
+            fields: Vec::new(),
+            error: None,
+        };
+        assert_eq!(question.display_message(), Some("Which color?"));
+
+        let mut choice = field(json!({}));
+        choice.title = " Which color? ".into();
+        question.fields.push(choice);
+        assert_eq!(question.display_message(), None);
+
+        let mut note = field(json!({}));
+        note.title = "Additional answer or note".into();
+        question.fields.push(note);
+        assert_eq!(question.display_message(), None);
+
+        question.message = "Which color? (+1 more)".into();
+        assert_eq!(question.display_message(), Some("Which color? (+1 more)"));
     }
 
     #[test]
