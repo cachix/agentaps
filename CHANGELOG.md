@@ -36,6 +36,8 @@ Notable changes to Agentaps are recorded here.
 
 ### Changed
 
+- Keep Mermaid rendering tests reliable on busy machines and verify that expired deadlines cancel rendering.
+
 - See Codex and Claude side by side in an expandable desktop screenshot on the redesigned homepage. The site now uses the Huddle logo.
 - Group consecutive thoughts under one heading with a count in desktop conversations and Web Connect. Expand the desktop group to read all its thoughts.
 - Settings fill the available width. On small windows, choose a section at the top. Back returns focus to the previous control.
