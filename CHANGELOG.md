@@ -6,6 +6,8 @@ Notable changes to Agentaps are recorded here.
 
 ### Added
 
+- Use the down arrow to jump to the bottom of a desktop conversation and follow the latest reply.
+
 - Compact the current conversation from the desktop context menu when the agent supports `/compact`, with progress and completion shown in the conversation.
 - Show the Discord server member count beside the invite button on the website.
 - Render fenced Mermaid diagrams in desktop conversations and Web Connect. Incomplete diagrams and diagrams that fail to render stay visible as code.
@@ -19,6 +21,8 @@ Notable changes to Agentaps are recorded here.
 - Track GitHub pull requests linked by each agent in its own sidebar row and session header. Keep the same PRs when the project changes branches, with batched, rate-limited status checks.
 
 ### Fixed
+
+- Keep your reading position while long desktop replies stream, including replies with large code blocks. Scroll back to the bottom to resume following new text.
 
 - Show inline code in a distinct color and highlight syntax in language-tagged code blocks in desktop conversations on Linux, macOS, and Windows.
 - Show pending Codex questions once in the interactive form and keep them in the conversation afterward. Empty text and number inputs no longer repeat their labels as placeholders.

@@ -625,6 +625,7 @@ fn zoom_shortcuts_and_menu_actions_change_the_font_scale(cx: &mut gpui_kit::Test
     verify_settings_apply_and_persist(&restored, temp.path(), cx);
     verify_key_bindings(&restored, cx);
     verify_notifications_for_background_sessions(&restored, temp.path(), cx);
+    verify_streaming_reply_scroll(&restored, temp.path(), cx);
     verify_repository_cloning(&restored, temp.path(), cx);
     verify_split_panes(&restored, temp.path(), cx);
     #[cfg(unix)]
@@ -2190,6 +2191,141 @@ fn verify_notifications_for_background_sessions(
             this.projects[0].agents[1].active_work = false;
         })
     });
+}
+
+fn verify_streaming_reply_scroll(
+    workspace: &Entity<Workspace>,
+    path: &Path,
+    cx: &mut gpui_kit::VisualTestContext,
+) {
+    use gpui_kit::test::TestWindowExt as _;
+    use gpui_kit::{ScrollDelta, ScrollWheelEvent, point};
+
+    let list = cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            let mut agent = test_agent(ProtocolVersion::V2);
+            agent.config.id = 501;
+            agent.log(Role::Agent, "A long reply.\n\n".repeat(100));
+            this.projects = vec![ProjectView {
+                path: path.to_owned(),
+                ssh_host: None,
+                branch: "main".into(),
+                sync_counts: None,
+                agents: vec![AgentView {
+                    controller: agent,
+                    elicitations: Vec::new(),
+                }],
+            }];
+            this.set_view(
+                WorkspaceView::Conversation(SessionLocation {
+                    project_index: 0,
+                    agent_index: 0,
+                }),
+                window,
+                cx,
+            );
+            this.conversation.chat_list.clone()
+        })
+    });
+    let stream = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|_, cx| {
+            workspace.update(cx, |this, cx| {
+                this.projects[0].agents[0].messages[0]
+                    .text
+                    .push_str("More text.\n\n");
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+    };
+    stream(cx);
+    let end = list.max_offset_for_scrollbar().y;
+    assert!(end > px(500.));
+    list.scrollbar_drag_started();
+    list.set_offset_from_scrollbar(point(px(0.), -end / 2.));
+    stream(cx);
+    assert_eq!(list.logical_scroll_top().offset_in_item, end / 2.);
+    list.set_offset_from_scrollbar(point(px(0.), -end));
+    list.scrollbar_drag_ended();
+    stream(cx);
+    assert!(list.max_offset_for_scrollbar().y > end);
+    assert_eq!(list.is_scrolled_to_end(), Some(true));
+
+    // Even a small wheel movement away from the bottom should pause following.
+    let wheel = |delta| ScrollWheelEvent {
+        position: list.viewport_bounds().center(),
+        delta: ScrollDelta::Pixels(point(px(0.), delta)),
+        ..Default::default()
+    };
+    let end = list.max_offset_for_scrollbar().y;
+    cx.simulate_event(wheel(px(12.)));
+    stream(cx);
+    assert_eq!(list.logical_scroll_top().offset_in_item, end - px(12.));
+    cx.simulate_event(wheel(-end));
+    stream(cx);
+    assert_eq!(list.is_scrolled_to_end(), Some(true));
+
+    // Let the same reply grow across several virtual rows, then read an
+    // earlier part while more rows are appended.
+    let grow = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|_, cx| {
+            workspace.update(cx, |this, _| {
+                this.projects[0].agents[0].messages[0]
+                    .text
+                    .push_str(&"A paragraph in the same response.\n\n".repeat(300));
+            })
+        });
+        stream(cx);
+    };
+    grow(cx);
+    let count = list.item_count();
+    assert!(count > 3);
+    assert!(list.is_following_tail());
+    list.scroll_to(gpui_kit::ListOffset {
+        item_ix: 1,
+        offset_in_item: px(100.),
+    });
+    grow(cx);
+    assert!(list.item_count() > count);
+    assert_eq!(list.logical_scroll_top().item_ix, 1);
+    assert_eq!(list.logical_scroll_top().offset_in_item, px(100.));
+    list.scrollbar_drag_started();
+    list.set_offset_from_scrollbar(point(px(0.), -list.max_offset_for_scrollbar().y));
+    list.scrollbar_drag_ended();
+    stream(cx);
+    assert!(list.is_following_tail());
+
+    // A single unfinished fence should also grow by rows. Scrolling back to
+    // the bottom resumes following while the agent is still writing code.
+    let code = "let value = 42;\n".repeat(1000);
+    let append_code = |cx: &mut gpui_kit::VisualTestContext, prefix: &str| {
+        cx.update(|_, cx| {
+            workspace.update(cx, |this, _| {
+                let text = &mut this.projects[0].agents[0].messages[0].text;
+                text.push_str(prefix);
+                text.push_str(&code);
+            })
+        });
+        stream(cx);
+    };
+    let count = list.item_count();
+    append_code(cx, "\n```rust\n");
+    assert!(list.item_count() > count + 4);
+    assert!(list.is_following_tail());
+    list.scroll_to(gpui_kit::ListOffset {
+        item_ix: count + 2,
+        offset_in_item: px(50.),
+    });
+    append_code(cx, "");
+    assert_eq!(list.logical_scroll_top().item_ix, count + 2);
+    assert_eq!(list.logical_scroll_top().offset_in_item, px(50.));
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.click("jump-to-bottom", cx);
+    });
+    append_code(cx, "");
+    assert!(list.is_following_tail());
 }
 
 fn verify_repository_cloning(

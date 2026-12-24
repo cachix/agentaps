@@ -467,6 +467,10 @@ impl Workspace {
                             window,
                             cx,
                         )
+                        // GPUI excludes list padding from the scrollbar's range.
+                        // Keep the edge spacing in the measured rows instead.
+                        .when(index == 0, |row| row.pt_4())
+                        .when(index + 1 == rows.len(), |row| row.pb_6())
                         .into_any_element()
                     })
                     .unwrap_or_else(|| div().into_any_element())
@@ -474,8 +478,7 @@ impl Workspace {
             },
         )
         .w_full()
-        .h_full()
-        .py_4();
+        .h_full();
         chat = chat.child(
             div()
                 .flex_1()
@@ -500,6 +503,25 @@ impl Workspace {
                                     .thumb_active(|thumb| thumb.bg(rgb(ACCENT)))
                             }),
                     ),
+                )
+                .when(
+                    !self.conversation.chat_list.is_following_tail(),
+                    |history| {
+                        history.child(
+                            div().absolute().bottom_3().right_6().child(
+                                Button::new("jump-to-bottom")
+                                    .icon(IconName::ChevronDown)
+                                    .rounded(px(100.))
+                                    .tooltip("Jump to bottom")
+                                    .on_click(self.pane_listener(cx, |this, _, _, cx| {
+                                        this.conversation
+                                            .chat_list
+                                            .set_follow_mode(gpui_kit::FollowMode::Tail);
+                                        cx.notify();
+                                    })),
+                            ),
+                        )
+                    },
                 ),
         );
         if agent.auth_required || agent.login.is_some() {

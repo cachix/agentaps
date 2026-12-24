@@ -53,6 +53,7 @@ mod mobile;
 mod notifications;
 mod pull_requests;
 mod render;
+mod reply;
 mod sessions;
 mod settings;
 use key_bindings::Shortcut;
@@ -430,7 +431,10 @@ impl Render for SidebarResize {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ChatRowKind {
     Empty,
-    Message(usize),
+    Message {
+        index: usize,
+        part: usize,
+    },
     Thoughts {
         start: usize,
         end: usize,

@@ -106,7 +106,7 @@ fn chat_rows(
                 text_signature(&entry.text, &mut hasher);
                 entry.images.hash(&mut hasher);
                 rows.push(ChatRow {
-                    kind: ChatRowKind::Message(index),
+                    kind: ChatRowKind::Message { index, part: 0 },
                     signature: hasher.finish(),
                 });
             }
@@ -185,7 +185,7 @@ fn changed_row_range(old: &[ChatRow], new: &[ChatRow]) -> Option<(Range<usize>, 
 impl Workspace {
     pub(in crate::app) fn sync_chat_rows(&mut self, project_index: usize, agent_index: usize) {
         let agent = &self.projects[project_index].agents[agent_index];
-        let rows = chat_rows(
+        let mut rows = chat_rows(
             agent,
             &self.conversation.toggled_tool_groups,
             &self.conversation.expanded_tool_history,
@@ -195,24 +195,61 @@ impl Workspace {
             self.conversation.tool_activity_expanded,
         );
 
-        if self.conversation.chat_list_agent != Some(agent.config.id) {
-            self.conversation.chat_list.reset(rows.len());
+        let switched = self.conversation.chat_list_agent != Some(agent.config.id);
+        let replies = &mut self.conversation.replies;
+        if switched {
+            replies.clear();
+        }
+        replies.retain(|&index, _| {
+            agent.messages.get(index).is_some_and(|entry| {
+                entry.role == Role::Agent && entry.text.len() >= reply::SPLIT_AT
+            })
+        });
+        for i in (0..rows.len()).rev() {
+            let ChatRowKind::Message { index, .. } = rows[i].kind else {
+                continue;
+            };
+            let entry = &agent.messages[index];
+            if entry.role == Role::Agent && entry.text.len() >= reply::SPLIT_AT {
+                let reply = replies.entry(index).or_default();
+                reply.update(&entry.text, rows[i].signature);
+                rows.splice(
+                    i..=i,
+                    reply.parts.iter().enumerate().map(|(part, text)| {
+                        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+                        text_signature(&text.markdown, &mut hasher);
+                        if part == 0 {
+                            entry.images.hash(&mut hasher);
+                        }
+                        ChatRow {
+                            kind: ChatRowKind::Message { index, part },
+                            signature: hasher.finish(),
+                        }
+                    }),
+                );
+            }
+        }
+
+        let list = &self.conversation.chat_list;
+        if switched {
+            list.reset(rows.len());
+            list.set_follow_mode(gpui_kit::FollowMode::Tail);
             self.conversation.chat_list_agent = Some(agent.config.id);
         } else if let Some((range, count)) = changed_row_range(&self.conversation.chat_rows, &rows)
         {
-            let near_bottom = self
-                .conversation
-                .chat_list
-                .scroll_px_offset_for_scrollbar()
-                .y
-                + self.conversation.chat_list.max_offset_for_scrollbar().y
-                <= px(24.);
-            self.conversation.chat_list.splice(range, count);
-            if near_bottom {
-                self.conversation.chat_list.scroll_to(gpui_kit::ListOffset {
-                    item_ix: rows.len(),
-                    offset_in_item: px(0.),
-                });
+            // A splice resets the pixel offset inside a growing reply. Remeasure
+            // retained rows even when the same update also appends a new row.
+            let retained = self.conversation.chat_rows[range.clone()]
+                .iter()
+                .zip(&rows[range.start..range.start + count])
+                .take_while(|(old, new)| old.kind == new.kind)
+                .count();
+            let split = range.start + retained;
+            if retained > 0 {
+                list.remeasure_items(range.start..split);
+            }
+            if split != range.end || retained != count {
+                list.splice(split..range.end, count - retained);
             }
         }
         self.conversation.chat_rows = rows;
@@ -228,6 +265,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Div {
         let palette = theme::palette(cx);
+        let mut last = true;
         let content = match row {
             ChatRowKind::Empty => div()
                 .mt_8()
@@ -244,8 +282,20 @@ impl Workspace {
             ChatRowKind::Thoughts { start, end, count } => {
                 self.render_thought_group(agent, start..end, count, cx)
             }
-            ChatRowKind::Message(index) => {
-                self.render_message(agent, project_index, agent_index, index, window, cx)
+            ChatRowKind::Message { index, part } => {
+                let reply = self.conversation.replies.get(&index);
+                last = reply.is_none_or(|reply| part + 1 == reply.parts.len());
+                self.render_message(
+                    SessionLocation {
+                        project_index,
+                        agent_index,
+                    },
+                    index,
+                    part,
+                    last,
+                    window,
+                    cx,
+                )
             }
             ChatRowKind::Queued(index) => {
                 let prompt = &agent.config.pending_prompts[index];
@@ -313,7 +363,7 @@ impl Workspace {
         div()
             .w_full()
             .min_w(px(0.))
-            .pb_2()
+            .when(last, |row| row.pb_2())
             .flex()
             .justify_center()
             .child(
@@ -443,39 +493,83 @@ impl Workspace {
 
     fn render_message(
         &self,
-        agent: &AgentView,
-        project_index: usize,
-        agent_index: usize,
+        SessionLocation {
+            project_index,
+            agent_index,
+        }: SessionLocation,
         index: usize,
+        part: usize,
+        last: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let palette = theme::palette(cx);
+        let agent = &self.projects[project_index].agents[agent_index];
         let entry = &agent.messages[index];
         let shell = (entry.role == Role::User)
             .then(|| shell_command_in_message(&entry.text))
             .flatten();
-        let display_text =
-            shell
-                .map(|command| format!("!{command}"))
-                .unwrap_or_else(|| match entry.role {
-                    Role::User => file_context_preview(&entry.text).into_owned(),
-                    _ => entry.text.clone(),
-                });
+        let section = self
+            .conversation
+            .replies
+            .get(&index)
+            .map(|reply| &reply.parts[part]);
+        let continuation = section.is_some_and(reply::Part::continuation);
+        let continues = section.is_some_and(|section| section.continues);
+        let display_text = if let Some(section) = section {
+            section.markdown.clone()
+        } else if let Some(command) = shell {
+            format!("!{command}").into()
+        } else if entry.role == Role::User {
+            file_context_preview(&entry.text).into_owned().into()
+        } else {
+            entry.text.clone().into()
+        };
         let text_id: gpui_kit::ElementId = ("chat", agent.config.id).into();
-        let content = TextView::markdown((text_id, index.to_string()), display_text)
-            .style(chat_text_style(cx))
+        let mut style = chat_text_style(cx);
+        if continuation {
+            style.code_block = style.code_block.pt_0().border_t_0().rounded_t_none();
+        }
+        if continues {
+            style.code_block = style.code_block.pb_0().border_b_0().rounded_b_none();
+        }
+        let content = TextView::markdown((text_id, format!("{index}-{part}")), display_text)
+            .style(style)
+            // Keep the language for the parser and show its label only once.
+            .when(continuation, |view| {
+                view.code_block_actions(|_, _, _| div())
+            })
             .selectable(true)
             .markdown_extensions(conversation_markdown())
             .on_link_click(response_link_click)
             .text_sm()
             .text_color(palette.color(TEXT));
-        let images =
-            self.render_images(format!("images-{}-{index}", agent.config.id), &entry.images);
+        let images = if part == 0 {
+            self.render_images(format!("images-{}-{index}", agent.config.id), &entry.images)
+        } else {
+            None
+        };
+        // A reply spans contiguous rows. Only its outer edges are rounded,
+        // and the normal paragraph gap separates adjacent parts.
+        let bubble = div()
+            .w_full()
+            .min_w(px(0.))
+            .pl(px(CHAT_CONTENT_INSET))
+            .pr_3()
+            .when(!continues, |el| el.pb_2())
+            .when(part == 0, |el| el.pt_2().rounded_t_lg())
+            .when(last, |el| el.rounded_b_lg())
+            .bg(palette.color(AGENT_BUBBLE))
+            .text_sm()
+            .text_color(palette.color(TEXT))
+            .whitespace_normal();
+        if !last {
+            return bubble.children(images).child(content);
+        }
         match entry.role {
             Role::User | Role::Agent => {
                 let from_user = entry.role == Role::User;
-                let message_text = entry.text.clone();
+                let agent_id = agent.config.id;
                 let copy_state = window.use_keyed_state(
                     format!("copy-state-{}-{index}", agent.config.id),
                     cx,
@@ -505,16 +599,24 @@ impl Workspace {
                             .label(if copied { "Copied" } else { "Copy" })
                             .tooltip("Copy message. Right-click a link to copy its address.")
                             .when(!copied, |button| {
-                                button.on_click(move |_, _, cx| {
+                                button.on_click(self.pane_listener(cx, move |this, _, _, cx| {
+                                    let Some(session) = this.session_location(agent_id) else {
+                                        return;
+                                    };
+                                    let agent = &this.projects[session.project_index].agents
+                                        [session.agent_index];
+                                    let Some(message) = agent.messages.get(index) else {
+                                        return;
+                                    };
                                     cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(
-                                        message_text.clone(),
+                                        message.text.clone(),
                                     ));
                                     copy_state.update(cx, |state, cx| {
                                         state.copied = true;
                                         cx.notify();
                                     });
                                     let copy_state = copy_state.clone();
-                                    cx.spawn(async move |cx| {
+                                    cx.spawn(async move |_, cx| {
                                         cx.background_executor()
                                             .timer(Duration::from_secs(2))
                                             .await;
@@ -524,7 +626,7 @@ impl Workspace {
                                         });
                                     })
                                     .detach();
-                                })
+                                }))
                             }),
                     );
                 if from_user {
@@ -572,17 +674,7 @@ impl Workspace {
                     .items_start()
                     .gap_1()
                     .child(
-                        div()
-                            .w_full()
-                            .min_w(px(0.))
-                            .pl(px(CHAT_CONTENT_INSET))
-                            .pr_3()
-                            .py_2()
-                            .rounded_lg()
-                            .bg(palette.color(AGENT_BUBBLE))
-                            .text_sm()
-                            .text_color(palette.color(TEXT))
-                            .whitespace_normal()
+                        bubble
                             .children(images)
                             .when(!entry.text.is_empty(), |bubble| bubble.child(content)),
                     )
@@ -1007,12 +1099,18 @@ mod tests {
         agent.log(Role::Agent, "Which color?");
         assert_eq!(
             rows(&agent),
-            [ChatRowKind::Message(1), ChatRowKind::Elicitation(0)]
+            [
+                ChatRowKind::Message { index: 1, part: 0 },
+                ChatRowKind::Elicitation(0)
+            ]
         );
         agent.elicitations.clear();
         assert_eq!(
             rows(&agent),
-            [ChatRowKind::Message(0), ChatRowKind::Message(1)]
+            [
+                ChatRowKind::Message { index: 0, part: 0 },
+                ChatRowKind::Message { index: 1, part: 0 }
+            ]
         );
     }
 
@@ -1120,7 +1218,7 @@ mod tests {
                     end: 5,
                     count: 1,
                 },
-                ChatRowKind::Message(5),
+                ChatRowKind::Message { index: 5, part: 0 },
             ]
         );
     }
