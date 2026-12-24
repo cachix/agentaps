@@ -20,6 +20,7 @@ Notable changes to Agentaps are recorded here.
 
 ### Fixed
 
+- Show inline code in a distinct color and highlight syntax in language-tagged code blocks in desktop conversations.
 - Show pending Codex questions once in the interactive form and keep them in the conversation afterward. Empty text and number inputs no longer repeat their labels as placeholders.
 - Count pending tool permission requests in the desktop sidebar's question badge and keep those sessions visible in the Active filter.
 - Restore Linux AppImage builds by correcting the launcher's executable permissions during packaging.

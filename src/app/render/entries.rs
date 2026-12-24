@@ -8,6 +8,17 @@ struct CopyFeedback {
     copied: bool,
 }
 
+fn chat_text_style(cx: &App) -> TextViewStyle {
+    let theme = cx.theme();
+    TextViewStyle {
+        paragraph_gap: rems(0.5),
+        inline_code: crate::appearance::inline_code_style(cx),
+        highlight_theme: theme.highlight_theme.clone(),
+        is_dark: theme.mode.is_dark(),
+        ..Default::default()
+    }
+}
+
 // Message text is either replaced with a new String or changed in length when updated.
 // These signatures let scroll renders check for changed rows without hashing whole transcripts.
 fn text_signature(text: &str, hasher: &mut impl Hasher) {
@@ -228,7 +239,7 @@ impl Workspace {
                     "Ask the agent to work on this project."
                 }),
             ChatRowKind::Tools(start, end) => {
-                self.render_tool_group(agent, start, end, self.chat_text_style(cx), window, cx)
+                self.render_tool_group(agent, start, end, chat_text_style(cx), window, cx)
             }
             ChatRowKind::Thoughts { start, end, count } => {
                 self.render_thought_group(agent, start..end, count, cx)
@@ -341,15 +352,6 @@ impl Workspace {
         })
     }
 
-    fn chat_text_style(&self, cx: &Context<Self>) -> TextViewStyle {
-        TextViewStyle {
-            paragraph_gap: rems(0.5),
-            highlight_theme: cx.theme().highlight_theme.clone(),
-            is_dark: cx.theme().mode.is_dark(),
-            ..Default::default()
-        }
-    }
-
     fn render_thought_group(
         &self,
         agent: &AgentView,
@@ -394,7 +396,7 @@ impl Workspace {
         );
         if expanded {
             let text_id: gpui_kit::ElementId = ("thought-detail", agent.config.id).into();
-            let text_style = self.chat_text_style(cx);
+            let text_style = chat_text_style(cx);
             row = row.child(
                 div()
                     .ml(px(CHAT_CONTENT_INSET))
@@ -462,7 +464,7 @@ impl Workspace {
                 });
         let text_id: gpui_kit::ElementId = ("chat", agent.config.id).into();
         let content = TextView::markdown((text_id, index.to_string()), display_text)
-            .style(self.chat_text_style(cx))
+            .style(chat_text_style(cx))
             .selectable(true)
             .markdown_extensions(conversation_markdown())
             .on_link_click(response_link_click)
@@ -926,6 +928,34 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui_kit::test]
+    fn conversation_code_uses_theme_colors(cx: &mut gpui_kit::TestAppContext) {
+        use crate::appearance::{Choice, select};
+        use gpui_kit::component::{Rope, highlighter::SyntaxHighlighter};
+
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            let _extensions = conversation_markdown();
+            let code = r#"echo "hello""#;
+            let mut parser = SyntaxHighlighter::new("shell");
+            parser.update(None, &Rope::from_str(code), None);
+            let colors = [Choice::OneLight, Choice::OneDark].map(|choice| {
+                select(choice, 1., cx).unwrap();
+                assert!(gpui_kit::base::TextViewDefaults::global(cx).has_code_block_highlighter());
+                let style = chat_text_style(cx);
+                let inline = style.inline_code.color.expect("inline code color");
+                assert_ne!(inline, cx.theme().foreground);
+                let tokens = parser.styles(&(0..code.len()), style.highlight_theme.as_ref());
+                let command = tokens.first().unwrap().1.color.expect("command color");
+                let string = tokens.last().unwrap().1.color.expect("string color");
+                assert_ne!(command, string);
+                (inline, command)
+            });
+            assert_ne!(colors[0].0, colors[1].0);
+            assert_ne!(colors[0].1, colors[1].1);
+        });
+    }
 
     fn agent() -> AgentView {
         AgentView::new(

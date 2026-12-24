@@ -3,9 +3,7 @@
 use std::sync::LazyLock;
 
 use anyhow::Result;
-use gpui_kit::component::theme::Theme;
-#[cfg(test)]
-use gpui_kit::component::theme::ThemeMode;
+use gpui_kit::component::theme::{Theme, ThemeMode};
 use gpui_kit::{App, Global, Hsla, Rgba, SharedString};
 use native_theme_gpui::{AccessibilityPreferences, ColorMode};
 
@@ -121,7 +119,12 @@ fn contrast_ratio(foreground: Hsla, background: Hsla) -> f32 {
     (text.max(background) + 0.05) / (text.min(background) + 0.05)
 }
 
-fn readable_text(color: Hsla, endpoint: Hsla, backgrounds: &[Hsla]) -> Hsla {
+fn readable_text(color: Hsla, mode: ThemeMode, backgrounds: &[Hsla]) -> Hsla {
+    let endpoint = if mode.is_dark() {
+        gpui_kit::white()
+    } else {
+        gpui_kit::black()
+    };
     (0..16)
         .map(|step| color.blend(endpoint.opacity(step as f32 / 16.)))
         .find(|&candidate| {
@@ -130,6 +133,27 @@ fn readable_text(color: Hsla, endpoint: Hsla, backgrounds: &[Hsla]) -> Hsla {
                 .all(|&bg| contrast_ratio(candidate, bg) >= MIN_TEXT_CONTRAST)
         })
         .unwrap_or(endpoint)
+}
+
+pub(crate) fn inline_code_style(cx: &App) -> gpui_kit::HighlightStyle {
+    use crate::theme::{AGENT_BUBBLE, BG, SURFACE, USER_BUBBLE};
+
+    let theme = Theme::global(cx);
+    let mut style = theme
+        .highlight_theme
+        .style("text.code.span")
+        .unwrap_or_default();
+    let palette = crate::theme::palette(cx);
+    let backgrounds = [AGENT_BUBBLE, USER_BUBBLE, SURFACE].map(|role| {
+        palette
+            .color(BG)
+            .blend(palette.color(role))
+            .blend(theme.accent)
+    });
+    style.color = style
+        .color
+        .map(|color| readable_text(color, theme.mode, &backgrounds));
+    style
 }
 
 fn improve_preset_contrast(theme: &mut Theme, input: Hsla) {
@@ -156,12 +180,8 @@ fn improve_preset_contrast(theme: &mut Theme, input: Hsla) {
         ]
     })
     .collect();
-    let endpoint = if theme.mode.is_dark() {
-        gpui_kit::white()
-    } else {
-        gpui_kit::black()
-    };
-    let readable = |color| readable_text(color, endpoint, &backgrounds);
+    let mode = theme.mode;
+    let readable = |color| readable_text(color, mode, &backgrounds);
     theme.foreground = readable(theme.foreground);
     theme.muted_foreground = readable(theme.muted_foreground);
     theme.link = readable(theme.link);
@@ -417,7 +437,9 @@ mod tests {
 
     #[gpui_kit::test]
     fn bundled_themes_keep_desktop_text_readable(cx: &mut gpui_kit::TestAppContext) {
-        use crate::theme::{ACCENT, AGENT_BUBBLE, BG, HOVER, MUTED, SELECTED, SIDEBAR, TEXT};
+        use crate::theme::{
+            ACCENT, AGENT_BUBBLE, BG, HOVER, MUTED, SELECTED, SIDEBAR, TEXT, USER_BUBBLE,
+        };
 
         cx.update(|cx| {
             gpui_kit::init(cx);
@@ -432,13 +454,18 @@ mod tests {
                 let hovered = sidebar.blend(palette.color(HOVER));
                 let conversation = background.blend(palette.color(AGENT_BUBBLE));
                 let inline_code = conversation.blend(theme.accent);
+                let code = inline_code_style(cx).color.unwrap();
+                let prompt_code = background
+                    .blend(palette.color(USER_BUBBLE))
+                    .blend(theme.accent);
                 for (label, text, surface) in [
                     ("sidebar label", palette.color(MUTED), sidebar),
                     ("hovered label", palette.color(MUTED), hovered),
                     ("selected label", palette.color(TEXT), selected),
                     ("selected row detail", palette.color(MUTED), selected),
                     ("reply text", theme.foreground, conversation),
-                    ("inline code", theme.foreground, inline_code),
+                    ("inline code", code, inline_code),
+                    ("prompt code", code, prompt_code),
                     ("linked inline code", theme.link, inline_code),
                     ("selected row link", palette.color(ACCENT), selected),
                     (

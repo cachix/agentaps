@@ -1,5 +1,6 @@
 use gpui_kit::component::{
     WindowExt as _,
+    highlighter::LanguageRegistry,
     notification::Notification,
     text::{
         InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode, MarkdownParseContext,
@@ -19,6 +20,18 @@ use gpui_kit::base::TestSupportExt as _;
 
 pub(super) fn conversation_markdown() -> MarkdownExtensions {
     static EXTENSIONS: LazyLock<MarkdownExtensions> = LazyLock::new(|| {
+        // Keep the fence label and copied Markdown intact for common aliases.
+        let registry = LanguageRegistry::singleton();
+        for (alias, language) in [
+            ("shell", "bash"),
+            ("zsh", "bash"),
+            ("jsx", "javascript"),
+            ("patch", "diff"),
+        ] {
+            if let Some(grammar) = registry.language(language) {
+                registry.register(alias, &grammar);
+            }
+        }
         MarkdownExtensions::default()
             .plugin(LinkPreview)
             .plugin(crate::mermaid::Mermaid)
