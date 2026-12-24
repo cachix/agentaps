@@ -6,6 +6,7 @@ Notable changes to Agentaps are recorded here.
 
 ### Added
 
+- Let a local agent split work into threads with `agentaps thread`. Each thread is a session in the sidebar, and the session that started it gets a report when the thread finishes, fails, or needs input. It can read any part of the thread's conversation.
 - Use the down arrow to jump to the bottom of a desktop conversation and follow the latest reply.
 
 - Compact the current conversation from the desktop context menu when the agent supports `/compact`, with progress and completion shown in the conversation.

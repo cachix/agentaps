@@ -157,6 +157,8 @@ pub(crate) struct SessionController {
     pub(crate) cancel_requested: bool,
     pub(crate) session_id: Option<String>,
     pub(crate) restoring: Option<RestoreMode>,
+    /// The agent rejected the last prompt but still accepts new ones.
+    pub(crate) prompt_failed: bool,
     pub(crate) recovery_due: Option<Instant>,
     pub(crate) oauth_retry: Option<OAuthRetry>,
     pub(crate) login: Option<crate::claude_auth::Login>,
@@ -418,6 +420,7 @@ impl SessionController {
             session_has_activity: false,
             fork_pending: false,
             fork_source: None,
+            thread: self.config.thread.clone(),
         }
     }
 
@@ -540,6 +543,7 @@ impl SessionController {
             active_prompt: None,
             was_working: false,
             session_has_activity: false,
+            thread: None,
             fork_pending: true,
             fork_source: self
                 .session_id
@@ -637,6 +641,7 @@ impl SessionController {
             cancel_requested: false,
             session_id: None,
             restoring: None,
+            prompt_failed: false,
             recovery_due: None,
             oauth_retry: None,
             login: None,
@@ -673,6 +678,7 @@ impl SessionController {
             session_has_activity: self.config.session_has_activity || self.active_work,
             fork_pending: self.config.fork_pending,
             fork_source: self.config.fork_source.clone(),
+            thread: self.config.thread.clone(),
         }
     }
 
@@ -895,6 +901,7 @@ impl SessionController {
         self.active_work = true;
         self.awaiting_response = true;
         self.cancel_requested = false;
+        self.prompt_failed = false;
         self.config.session_has_activity = true;
         self.status = Status::Working;
         Ok(())
@@ -1378,6 +1385,7 @@ impl SessionController {
                 agent.cancel_requested = false;
                 agent.config.active_prompt = None;
                 agent.status = Status::Idle;
+                agent.prompt_failed = true;
             } else if id >= 3 {
                 agent.active_work = false;
                 agent.awaiting_response = false;
@@ -1607,6 +1615,7 @@ impl SessionController {
 
 impl SessionController {
     fn enter_running(&mut self) {
+        self.prompt_failed = false;
         self.status = Status::Working;
         self.active_work = true;
         self.config.was_working = false;

@@ -64,6 +64,7 @@ use key_bindings::Shortcut;
 mod terminal;
 #[cfg(test)]
 mod tests;
+mod threads;
 mod tool_activity;
 mod tray;
 
@@ -1857,6 +1858,7 @@ impl Workspace {
             session_has_activity: false,
             fork_pending: false,
             fork_source: None,
+            thread: None,
         };
         self.sidebar_order.push(config.id);
         self.next_agent_id += 1;

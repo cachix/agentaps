@@ -1072,6 +1072,7 @@ mod tests {
                 session_has_activity: false,
                 fork_pending: false,
                 fork_source: None,
+                thread: None,
             },
             ImageStore::for_tests(),
         )
