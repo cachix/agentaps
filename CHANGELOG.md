@@ -6,6 +6,8 @@ Notable changes to Agentaps are recorded here.
 
 ### Added
 
+- Lock Remote Control and unpair a saved desktop. If the desktop is offline, you can remove its connection from this browser only.
+
 - Use the down arrow to jump to the bottom of a desktop conversation and follow the latest reply.
 
 - Compact the current conversation from the desktop context menu when the agent supports `/compact`, with progress and completion shown in the conversation.
@@ -21,6 +23,8 @@ Notable changes to Agentaps are recorded here.
 - Track GitHub pull requests linked by each agent in its own sidebar row and session header. Keep the same PRs when the project changes branches, with batched, rate-limited status checks.
 
 ### Fixed
+
+- Refresh the pairing QR code when the Web Connect address changes. If the phone is on a different site, Remote Control now shows both addresses and where to change the setting.
 
 - Keep your reading position while long desktop replies stream, including replies with large code blocks. Scroll back to the bottom to resume following new text.
 

@@ -118,19 +118,36 @@ pub(super) async fn request(
     serde_json::from_slice(&bytes).map_err(|error| error.to_string())
 }
 
+async fn pairing_request(
+    remote: EndpointId,
+    token: &str,
+    command: Command,
+) -> Result<Response, JsValue> {
+    let endpoint = bind_endpoint()
+        .await
+        .map_err(|error| JsValue::from_str(&error.to_string()))?;
+    let response = request(&endpoint, remote, token, command).await;
+    endpoint.close().await;
+    match response {
+        Ok(Response::Error { message }) | Err(message) => Err(JsValue::from_str(&message)),
+        Ok(response) => Ok(response),
+    }
+}
+
 pub(super) async fn exchange_pairing(
     remote: EndpointId,
     pairing_token: &str,
 ) -> Result<String, JsValue> {
-    let endpoint = bind_endpoint()
-        .await
-        .map_err(|error| JsValue::from_str(&error.to_string()))?;
-    let response = request(&endpoint, remote, pairing_token, Command::Pair).await;
-    endpoint.close().await;
-    match response {
-        Ok(Response::Paired { token }) => Ok(token),
-        Ok(Response::Error { message }) | Err(message) => Err(JsValue::from_str(&message)),
+    match pairing_request(remote, pairing_token, Command::Pair).await? {
+        Response::Paired { token } => Ok(token),
         _ => Err(JsValue::from_str("Unexpected pairing response")),
+    }
+}
+
+pub(super) async fn unpair(remote: EndpointId, token: &str) -> Result<(), JsValue> {
+    match pairing_request(remote, token, Command::Unpair).await? {
+        Response::Accepted => Ok(()),
+        _ => Err(JsValue::from_str("The desktop did not confirm unpairing.")),
     }
 }
 

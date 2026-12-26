@@ -160,6 +160,17 @@ export function renameSavedConnection(id) {
   localStorage.setItem(connectionKey(id), JSON.stringify(record));
   return true;
 }
+export function removeSavedConnection(id) {
+  localStorage.removeItem(connectionKey(id));
+}
+export function verifyPairingSite(url) {
+  if (url.origin === 'null' || location.origin === 'null') {
+    throw new Error('Could not verify the pairing site. Check the Web Connect address in desktop Settings > Advanced.');
+  }
+  if (url.origin !== location.origin) {
+    throw new Error(`The QR code is for ${url.origin}. You’re on ${location.origin}. Open the site shown on your desktop or change the Web Connect address in Settings > Advanced and scan again.`);
+  }
+}
 export function promptProjectPath() {
   return globalThis.prompt('Project path or ssh://host/absolute/path')?.trim() || null;
 }

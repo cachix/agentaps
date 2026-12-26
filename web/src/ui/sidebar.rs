@@ -207,9 +207,23 @@ impl MobileView {
                         .justify_between()
                         .child(
                             div()
+                                .flex_1()
                                 .text_lg()
                                 .font_weight(gpui_kit::FontWeight::SEMIBOLD)
                                 .child("Sessions"),
+                        )
+                        .child(
+                            div()
+                                .id("lock-desktop")
+                                .h(px(44.))
+                                .flex()
+                                .items_center()
+                                .px_3()
+                                .text_sm()
+                                .text_color(rgb(ACCENT))
+                                .cursor_pointer()
+                                .child("Lock")
+                                .on_click(cx.listener(|this, _, window, cx| this.lock(window, cx))),
                         )
                         .child(
                             div()

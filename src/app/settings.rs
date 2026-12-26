@@ -556,6 +556,7 @@ impl Workspace {
     pub(super) fn set_web_connect_url(&mut self, url: Option<String>, cx: &mut Context<Self>) {
         if url != self.web_connect_url {
             self.web_connect_url = url;
+            self.refresh_mobile_qr();
             self.persist();
             cx.notify();
         }

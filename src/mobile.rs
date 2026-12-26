@@ -312,8 +312,23 @@ fn pair_client(
     Ok(token)
 }
 
-fn revoke_client(credentials: &Mutex<Credentials>, provider: &str, id: &str) -> Result<(), String> {
+fn unpair_client(
+    credentials: &Mutex<Credentials>,
+    provider: &str,
+    token: &str,
+) -> Result<String, String> {
     let mut current = credentials.lock().unwrap();
+    let id = current
+        .clients
+        .iter()
+        .find(|client| bool::from(token.as_bytes().ct_eq(client.token.as_bytes())))
+        .map(|client| client.id.clone())
+        .ok_or("No individual browser pairing found.")?;
+    revoke_client(&mut current, provider, &id)?;
+    Ok(id)
+}
+
+fn revoke_client(current: &mut Credentials, provider: &str, id: &str) -> Result<(), String> {
     let mut updated = current.clone();
     let found = if id == LEGACY_CLIENT_ID {
         updated.legacy_token.take().is_some()
@@ -341,7 +356,8 @@ impl Server {
         let provider = self.provider.clone();
         let sender = self.revoke_tx.clone();
         thread::spawn(move || {
-            let result = revoke_client(&credentials, &provider, &id).map(|()| id);
+            let result =
+                revoke_client(&mut credentials.lock().unwrap(), &provider, &id).map(|()| id);
             let _ = sender.send(result);
         });
     }
@@ -373,6 +389,7 @@ pub fn start_with_provider(provider: Option<&str>) -> Result<Server, String> {
     let (commands_tx, commands) = mpsc::channel();
     let (status_tx, status) = mpsc::channel();
     let (revoke_tx, revoke_results) = mpsc::channel();
+    let unpaired_tx = revoke_tx.clone();
     let snapshot = Arc::new(Mutex::new(Response::Snapshot {
         projects: Vec::new(),
         agent_options: Vec::new(),
@@ -407,6 +424,7 @@ pub fn start_with_provider(provider: Option<&str>) -> Result<Server, String> {
                         let provider = shared_provider.clone();
                         let pairing_token = shared_pairing_token.clone();
                         let paired_tx = ready_tx.clone();
+                        let unpaired_tx = unpaired_tx.clone();
                         let endpoint_id = endpoint_id.clone();
                         tokio::spawn(async move {
                             let connection = match incoming.await {
@@ -455,6 +473,21 @@ pub fn start_with_provider(provider: Option<&str>) -> Result<Server, String> {
                                     {
                                         match request.command {
                                             Command::Pair => unreachable!(),
+                                            Command::Unpair => {
+                                                let result = tokio::task::spawn_blocking(move || {
+                                                    unpair_client(&clients, &provider, &request.token)
+                                                })
+                                                .await;
+                                                match result {
+                                                    Ok(Ok(id)) => {
+                                                        let _ = unpaired_tx.send(Ok(id));
+                                                        Response::Accepted
+                                                    }
+                                                    _ => Response::Error {
+                                                        message: "Could not unpair. Revoke this browser on the desktop.".into(),
+                                                    },
+                                                }
+                                            }
                                             Command::Snapshot => snapshot.lock().unwrap().clone(),
                                             command => {
                                                 let (reply, answer) =
@@ -615,11 +648,40 @@ mod tests {
             "Android browser"
         );
 
-        revoke_client(&clients, &provider, &first_id).unwrap();
+        revoke_client(&mut clients.lock().unwrap(), &provider, &first_id).unwrap();
         assert!(!clients.lock().unwrap().authorizes(&first));
         assert!(clients.lock().unwrap().authorizes(&second));
         let (_, saved) = credentials_with_store(&store).unwrap();
         assert_eq!(saved, *clients.lock().unwrap());
+    }
+
+    #[test]
+    fn browser_can_only_unpair_its_own_individual_token() {
+        let temp = tempfile::tempdir().unwrap();
+        let provider = format!("file:{}", temp.path().display());
+        let store = file_store(temp.path());
+        let (_, mut credentials) = credentials_with_store(&store).unwrap();
+        let shared = random_token();
+        credentials.legacy_token = Some(shared.clone());
+        let clients = Mutex::new(credentials);
+        let pair = || {
+            let code = random_token();
+            pair_client(&clients, &Mutex::new(code.clone()), &provider, &code, None).unwrap()
+        };
+        let first = pair();
+        let second = pair();
+        let id = clients.lock().unwrap().clients[0].id.clone();
+        assert!(unpair_client(&clients, &provider, &id).is_err());
+        assert!(unpair_client(&clients, &provider, &shared).is_err());
+        assert!(unpair_client(&clients, "invalid-provider", &first).is_err());
+        assert!(clients.lock().unwrap().authorizes(&first));
+        assert_eq!(unpair_client(&clients, &provider, &first).unwrap(), id);
+        assert!(unpair_client(&clients, &provider, &first).is_err());
+        let (_, saved) = credentials_with_store(&store).unwrap();
+        assert_eq!(saved, *clients.lock().unwrap());
+        assert!(!saved.authorizes(&first));
+        assert!(saved.authorizes(&second));
+        assert!(saved.authorizes(&shared));
     }
 
     #[test]
@@ -647,7 +709,7 @@ mod tests {
             None,
         )
         .unwrap();
-        revoke_client(&clients, &provider, LEGACY_CLIENT_ID).unwrap();
+        revoke_client(&mut clients.lock().unwrap(), &provider, LEGACY_CLIENT_ID).unwrap();
         assert!(!clients.lock().unwrap().authorizes(&legacy_token));
         assert!(clients.lock().unwrap().authorizes(&new_token));
         let (_, saved) = credentials_with_store(&store).unwrap();

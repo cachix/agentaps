@@ -13,6 +13,10 @@ extern "C" {
     pub(crate) async fn renderMermaid(source: &str, dark: bool) -> Result<Uint8Array, JsValue>;
     pub(super) fn savedConnections() -> String;
     pub(super) fn renameSavedConnection(id: String) -> bool;
+    #[wasm_bindgen(catch)]
+    pub(super) fn removeSavedConnection(id: &str) -> Result<(), JsValue>;
+    #[wasm_bindgen(catch)]
+    fn verifyPairingSite(url: &web_sys::Url) -> Result<(), JsValue>;
     pub(super) fn promptProjectPath() -> JsValue;
     pub(super) fn promptAcpCommand() -> JsValue;
     pub(super) fn canUsePhoneUnlock() -> bool;
@@ -96,7 +100,7 @@ pub(super) fn parse_pairing(value: &str) -> Option<(EndpointId, String)> {
     Some((EndpointId::from_str(endpoint).ok()?, token.into()))
 }
 
-pub(super) fn decode_qr_frame(frame: &JsValue) -> Result<Option<(EndpointId, String)>, String> {
+pub(super) fn decode_qr_frame(frame: &JsValue) -> Result<Option<(EndpointId, String)>, JsValue> {
     if frame.is_null() {
         return Ok(None);
     }
@@ -130,12 +134,7 @@ pub(super) fn decode_qr_frame(frame: &JsValue) -> Result<Option<(EndpointId, Str
         let Some(pairing) = parse_pairing(url.hash().trim_start_matches('#')) else {
             continue;
         };
-        let origin = web_sys::window()
-            .and_then(|window| window.location().origin().ok())
-            .ok_or("Could not verify this site's address")?;
-        if url.origin() != origin {
-            return Err("This QR code points to a different site. Open the site shown in the desktop pairing link and scan again.".into());
-        }
+        verifyPairingSite(&url)?;
         return Ok(Some(pairing));
     }
     Ok(None)

@@ -17,6 +17,12 @@ enum SessionFilter {
     Archived,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum SavedAction {
+    Unlock,
+    Unpair,
+}
+
 pub(super) struct MobileView {
     client_cancel: Option<Sender<()>>,
     projects: Vec<Project>,
@@ -33,7 +39,7 @@ pub(super) struct MobileView {
     creating_session: bool,
     saved_connections: Vec<SavedConnection>,
     selected_connection: Option<String>,
-    show_unlock: bool,
+    saved_action: Option<SavedAction>,
     conversation_scroll: ScrollHandle,
     composer: Entity<TextareaState>,
     drafts: HashMap<u64, String>,
@@ -101,14 +107,6 @@ impl MobileView {
                 }
             });
         let (outbound, incoming) = async_channel::unbounded();
-        let saved_connections = saved_connections();
-        let selected_connection = saved_connections
-            .first()
-            .map(|connection| connection.id.clone());
-        let protection = saved_connections
-            .first()
-            .map(|connection| Protection::from_code(connection.protection))
-            .unwrap_or(Protection::None);
         let phone_unlock_available = canUsePhoneUnlock();
         Self {
             client_cancel: None,
@@ -124,9 +122,9 @@ impl MobileView {
             new_session: false,
             new_project: None,
             creating_session: false,
-            saved_connections,
-            selected_connection,
-            show_unlock: false,
+            saved_connections: saved_connections(),
+            selected_connection: None,
+            saved_action: None,
             conversation_scroll: ScrollHandle::new(),
             composer,
             drafts: HashMap::new(),
@@ -134,7 +132,7 @@ impl MobileView {
             outbound,
             incoming,
             pending_pairing: remote,
-            protection,
+            protection: Protection::None,
             phone_unlock_available,
             connected: false,
             unlocking: false,
@@ -159,9 +157,7 @@ impl MobileView {
                 startQrCamera().await?;
                 loop {
                     let frame = nextQrFrame().await?;
-                    if let Some(pairing) =
-                        decode_qr_frame(&frame).map_err(|error| JsValue::from_str(&error))?
-                    {
+                    if let Some(pairing) = decode_qr_frame(&frame)? {
                         break Ok(pairing);
                     }
                 }
@@ -180,7 +176,7 @@ impl MobileView {
                                 cx,
                             )
                         });
-                        view.show_unlock = false;
+                        view.saved_action = None;
                         view.connection_status.clear();
                         view.action_error = None;
                     }
@@ -197,7 +193,13 @@ impl MobileView {
         .detach();
     }
 
-    fn select_saved_connection(&mut self, id: String, window: &mut Window, cx: &mut Context<Self>) {
+    fn select_saved_connection(
+        &mut self,
+        id: String,
+        action: SavedAction,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(connection) = self
             .saved_connections
             .iter()
@@ -208,21 +210,29 @@ impl MobileView {
         self.protection = Protection::from_code(connection.protection);
         self.selected_connection = Some(id);
         self.pending_pairing = None;
-        self.show_unlock = true;
+        self.saved_action = Some(action);
         self.action_error = None;
         self.connection_status.clear();
         self.passphrase.update(cx, |input, cx| {
             input.set_placeholder("Unlock passphrase", window, cx)
         });
         cx.notify();
-        if self.protection == Protection::Phone && self.phone_unlock_available {
+        if action == SavedAction::Unlock
+            && self.protection == Protection::Phone
+            && self.phone_unlock_available
+        {
             self.connect_with_phone(window, cx);
         }
     }
 
-    fn show_saved_desktops(&mut self, cx: &mut Context<Self>) {
+    fn show_saved_desktops(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.pending_pairing = None;
-        self.show_unlock = false;
+        self.saved_action = None;
+        self.selected_connection = None;
+        self.protection = Protection::None;
+        self.passphrase
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        self.saved_connections = saved_connections();
         self.connection_status.clear();
         self.action_error = None;
         cx.notify();
@@ -232,6 +242,22 @@ impl MobileView {
         if renameSavedConnection(id) {
             self.saved_connections = saved_connections();
             cx.notify();
+        }
+    }
+
+    fn forget_desktop(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(id) = self.selected_connection.as_deref() else {
+            return;
+        };
+        match removeSavedConnection(id) {
+            Ok(()) => self.show_saved_desktops(window, cx),
+            Err(error) => {
+                self.action_error = Some(format!(
+                    "Could not remove saved desktop. {}",
+                    js_error(error)
+                ));
+                cx.notify();
+            }
         }
     }
 
@@ -370,9 +396,30 @@ impl MobileView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.unlocking = false;
         self.passphrase
             .update(cx, |input, cx| input.set_value("", window, cx));
+        if self.saved_action == Some(SavedAction::Unpair) {
+            self.connection_status = "Unpairing…".into();
+            cx.notify();
+            cx.spawn_in(window, async move |this, cx| {
+                let result = crate::connection::unpair(endpoint, &token).await;
+                let _ = this.update_in(cx, |view, window, cx| {
+                    view.unlocking = false;
+                    match result {
+                        Ok(()) => view.forget_desktop(window, cx),
+                        Err(_) => {
+                            view.action_error = Some(
+                                "The desktop did not confirm unpairing. Try again or revoke this browser from Linked clients on the desktop.".into(),
+                            );
+                            cx.notify();
+                        }
+                    }
+                });
+            })
+            .detach();
+            return;
+        }
+        self.unlocking = false;
         self.pending_pairing = None;
         self.connected = true;
         self.generation += 1;
@@ -386,7 +433,6 @@ impl MobileView {
         self.generation += 1;
         self.connected = false;
         self.unlocking = false;
-        self.show_unlock = false;
         self.projects.clear();
         self.agent_options.clear();
         self.selected = None;
@@ -405,8 +451,7 @@ impl MobileView {
         self.drafts.clear();
         self.pending_prompts.clear();
         while self.incoming.try_recv().is_ok() {}
-        self.connection_status.clear();
-        cx.notify();
+        self.show_saved_desktops(window, cx);
     }
 
     fn start_client(

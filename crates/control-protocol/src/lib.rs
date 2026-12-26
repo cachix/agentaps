@@ -18,6 +18,8 @@ pub struct Request {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Command {
     Pair,
+    /// Revoke this browser's individual token. Shared legacy tokens are desktop-managed.
+    Unpair,
     Snapshot,
     ReopenSession {
         agent_id: u64,

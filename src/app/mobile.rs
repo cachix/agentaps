@@ -67,20 +67,28 @@ impl Workspace {
         self.mobile_access.link(self.web_connect_url.as_deref())
     }
 
+    pub(super) fn refresh_mobile_qr(&mut self) -> Option<String> {
+        let link = self.mobile_link();
+        self.mobile_access.qr = link.as_ref().and_then(|link| {
+            let qr = QrCode::new(link.as_bytes()).ok()?;
+            Some(
+                qr.to_colors()
+                    .chunks(qr.width())
+                    .map(|row| row.iter().map(|color| *color == Color::Dark).collect())
+                    .collect(),
+            )
+        });
+        link
+    }
+
     pub(super) fn show_mobile_link(&mut self, _window: &mut Window, cx: &mut Context<Self>) {
         if self.mobile_access.server.is_none() {
             self.mobile_access.pairing_visible = true;
             if !self.mobile_access.loading {
                 self.start_mobile(None);
             }
-        } else if let Some(link) = self.mobile_link() {
-            cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
-            self.mobile_access.qr = QrCode::new(link.as_bytes()).ok().map(|qr| {
-                qr.to_colors()
-                    .chunks(qr.width())
-                    .map(|row| row.iter().map(|color| *color == Color::Dark).collect())
-                    .collect()
-            });
+        } else if let Some(link) = self.refresh_mobile_qr() {
+            cx.write_to_clipboard(ClipboardItem::new_string(link));
             self.mobile_access.pairing_visible = !self.mobile_access.pairing_visible;
             self.notice = Some(Notice::Info(
                 if self.mobile_access.pairing_visible {
@@ -187,27 +195,12 @@ impl Workspace {
                 Ok(endpoint_id) => {
                     let already_ready = self.mobile_access.endpoint_id.is_some();
                     self.mobile_access.endpoint_id = Some(endpoint_id);
+                    let link = self.refresh_mobile_qr();
                     if already_ready {
-                        self.mobile_access.qr = self.mobile_link().and_then(|link| {
-                            QrCode::new(link.as_bytes()).ok().map(|qr| {
-                                qr.to_colors()
-                                    .chunks(qr.width())
-                                    .map(|row| {
-                                        row.iter().map(|color| *color == Color::Dark).collect()
-                                    })
-                                    .collect()
-                            })
-                        });
                         self.notice = Some(Notice::Info(
                             "Browser linked. A fresh pairing code is ready.".into(),
                         ));
-                    } else if let Some(link) = self.mobile_link() {
-                        self.mobile_access.qr = QrCode::new(link.as_bytes()).ok().map(|qr| {
-                            qr.to_colors()
-                                .chunks(qr.width())
-                                .map(|row| row.iter().map(|color| *color == Color::Dark).collect())
-                                .collect()
-                        });
+                    } else if let Some(link) = link {
                         cx.write_to_clipboard(ClipboardItem::new_string(link));
                         self.notice = Some(Notice::Info("Mobile link copied. Scan the code or open the copied link on your phone.".into()));
                     }
@@ -332,7 +325,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<Response, String> {
         match command {
-            RemoteCommand::Pair | RemoteCommand::Snapshot => {}
+            RemoteCommand::Pair | RemoteCommand::Unpair | RemoteCommand::Snapshot => {}
             RemoteCommand::ReopenSession { agent_id } => {
                 let (project_index, agent_index) = self
                     .projects

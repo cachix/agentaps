@@ -124,12 +124,61 @@ beforeEach(() => {
     key: index => [...records.keys()][index],
     getItem: key => records.get(key) ?? null,
     setItem: (key, value) => records.set(key, value),
+    removeItem: key => records.delete(key),
   };
   Object.defineProperty(globalThis, 'navigator', { value: {
     credentials: { create: async () => credential, get: async () => credential },
   }, configurable: true });
   globalThis.isSecureContext = true;
   globalThis.PublicKeyCredential = class {};
+});
+
+test('pairing accepts the desktop landing page and the connect path on the same origin', () => {
+  globalThis.location = new URL('https://agentaps.dev/connect/');
+  for (const site of ['https://agentaps.dev/', 'https://AGENTAPS.dev:443/connect/']) {
+    browser.verifyPairingSite(new URL(`${site}#${pairing}`));
+  }
+});
+
+test('a different host, port or scheme reports both sites without the pairing link', () => {
+  globalThis.location = new URL('https://agentaps.dev/connect/');
+  for (const site of ['https://preview.example', 'https://agentaps.dev:444', 'http://agentaps.dev']) {
+    const url = new URL(`${site}/private/?test=1#${pairing}`);
+    assert.throws(() => browser.verifyPairingSite(url), error => {
+      assert(error.message.includes(site));
+      assert(error.message.includes('https://agentaps.dev'));
+      assert.match(error.message, /Settings > Advanced/);
+      assert(!error.message.includes('private'));
+      assert(!error.message.includes(pairing));
+      return true;
+    });
+  }
+  assert.throws(() => browser.verifyPairingSite(new URL(`data:,test#${pairing}`)), /verify/);
+});
+
+test('removing a saved desktop preserves other desktops and allows pairing again', async () => {
+  const first = await browser.saveConnection(passphrase, pairing);
+  const other = `${'c'.repeat(64)}:${'d'.repeat(64)}`;
+  await browser.beginPasskeyEnrollment();
+  const second = await browser.finishPasskeyEnrollment(other);
+  browser.removeSavedConnection(first);
+  assert.deepEqual(JSON.parse(browser.savedConnections()).map(c => c.id), [second]);
+  await assert.rejects(browser.unlockConnection(passphrase, first), /No saved connection/);
+  assert.equal(await browser.beginPasskeyUnlock(second), other);
+  browser.removeSavedConnection(second);
+  await assert.rejects(browser.beginPasskeyUnlock(second), /No saved connection/);
+  assert.deepEqual(JSON.parse(browser.savedConnections()), []);
+  assert.equal(await browser.saveConnection(passphrase, pairing), first);
+  assert.equal(await browser.unlockConnection(passphrase, first), pairing);
+});
+
+test('local removal handles legacy desktops and rejects invalid IDs', () => {
+  records.set(storageKey, JSON.stringify({ version: 1 }));
+  records.set('unrelated', 'keep');
+  assert.throws(() => browser.removeSavedConnection('../invalid'), /Invalid saved connection/);
+  assert.equal(records.size, 2);
+  browser.removeSavedConnection('default');
+  assert.deepEqual([...records], [['unrelated', 'keep']]);
 });
 
 test('passphrase saves an encrypted record and restores the pairing', async () => {

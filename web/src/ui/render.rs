@@ -23,12 +23,12 @@ impl Render for MobileView {
             for connection in &self.saved_connections {
                 let id = connection.id.clone();
                 let rename_id = id.clone();
+                let unpair_id = id.clone();
                 saved_list = saved_list.child(
                     div()
                         .id(format!("saved-connection-{id}"))
                         .flex()
                         .items_center()
-                        .gap_2()
                         .rounded_lg()
                         .bg(rgb(SURFACE))
                         .child(
@@ -41,7 +41,12 @@ impl Render for MobileView {
                                 .cursor_pointer()
                                 .child(div().truncate().child(connection.label.clone()))
                                 .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.select_saved_connection(id.clone(), window, cx)
+                                    this.select_saved_connection(
+                                        id.clone(),
+                                        SavedAction::Unlock,
+                                        window,
+                                        cx,
+                                    )
                                 })),
                         )
                         .child(
@@ -56,6 +61,24 @@ impl Render for MobileView {
                                 .on_click(cx.listener(move |this, _, _, cx| {
                                     this.rename_saved_connection(rename_id.clone(), cx)
                                 })),
+                        )
+                        .child(
+                            div()
+                                .id(format!("unpair-saved-connection-{unpair_id}"))
+                                .px_3()
+                                .py_3()
+                                .text_sm()
+                                .text_color(rgb(0xe99191))
+                                .cursor_pointer()
+                                .child("Unpair")
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    this.select_saved_connection(
+                                        unpair_id.clone(),
+                                        SavedAction::Unpair,
+                                        window,
+                                        cx,
+                                    )
+                                })),
                         ),
                 );
             }
@@ -69,8 +92,10 @@ impl Render for MobileView {
                 .p_4()
                 .bg(rgb(BG))
                 .text_color(rgb(TEXT));
-            let pairing = self.pending_pairing.is_some() || (self.unlocking && !self.show_unlock);
-            if pairing || self.show_unlock {
+            let pairing =
+                self.pending_pairing.is_some() || (self.unlocking && self.saved_action.is_none());
+            let unpairing = self.saved_action == Some(SavedAction::Unpair);
+            if pairing || self.saved_action.is_some() {
                 let title = if pairing {
                     "Pair desktop".to_string()
                 } else {
@@ -91,11 +116,20 @@ impl Render for MobileView {
                             .child("Back")
                             .when(!self.unlocking, |element| {
                                 element.on_click(
-                                    cx.listener(|this, _, _, cx| this.show_saved_desktops(cx)),
+                                    cx.listener(|this, _, window, cx| this.show_saved_desktops(window, cx)),
                                 )
                             }),
                     )
-                    .child(div().text_lg().child(title))
+                    .child(div().text_lg().child(if unpairing {
+                        format!("Unpair {title}?")
+                    } else {
+                        title
+                    }))
+                    .when(unpairing && !self.unlocking, |element| {
+                        element.child(div().text_sm().text_color(rgb(MUTED)).child(
+                            "Unlock to revoke this browser’s access on the desktop and remove the saved connection. You’ll need a new QR code to reconnect.",
+                        ))
+                    })
                     .when(self.unlocking, |element| {
                         element.child(
                             div()
@@ -133,6 +167,8 @@ impl Render for MobileView {
                                     .cursor_pointer()
                                     .child(if pairing {
                                         "Pair with phone unlock"
+                                    } else if unpairing {
+                                        "Unpair with phone unlock"
                                     } else {
                                         "Unlock with phone"
                                     })
@@ -155,6 +191,8 @@ impl Render for MobileView {
                                     .cursor_pointer()
                                     .child(if pairing {
                                         "Pair with passphrase"
+                                    } else if unpairing {
+                                        "Unpair"
                                     } else {
                                         "Unlock"
                                     })
@@ -164,6 +202,26 @@ impl Render for MobileView {
                             )
                         },
                     )
+                    .when(unpairing && !self.unlocking, |element| {
+                        element
+                            .child(div().text_sm().text_color(rgb(MUTED)).child(
+                                "Desktop offline? You can remove the saved connection here and revoke access on the desktop later.",
+                            ))
+                            .child(
+                                div()
+                                    .id("forget-saved-desktop")
+                                    .rounded_md()
+                                    .px_3()
+                                    .py_3()
+                                    .bg(rgb(SURFACE))
+                                    .text_color(rgb(0xe99191))
+                                    .cursor_pointer()
+                                    .child("Remove from this browser only")
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.forget_desktop(window, cx)
+                                    })),
+                            )
+                    })
                     .into_any_element();
             }
             return page
