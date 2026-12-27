@@ -1,7 +1,72 @@
 use super::*;
 #[cfg(test)]
 use gpui_kit::base::TestSupportExt as _;
-use gpui_kit::component::menu::ContextMenuExt;
+use gpui_kit::component::menu::{ContextMenuExt, PopupMenu};
+use gpui_kit::{linear_color_stop, linear_gradient};
+
+fn project_menu(
+    menu: PopupMenu,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+    view: &Entity<Workspace>,
+    project_index: usize,
+) -> PopupMenu {
+    let project = &view.read(cx).projects[project_index];
+    let current = project.marker;
+    let automatic = project.automatic_marker();
+    let palette = theme::palette(cx);
+    let view = view.clone();
+    let option = move |label: &'static str, marker: MarkerOverrides| {
+        let view = view.clone();
+        PopupMenuItem::new(label)
+            .icon(marker.resolve(automatic).render_icon(false, palette))
+            .checked(marker == current)
+            .on_click(move |_, _, cx| {
+                view.update(cx, |this, cx| {
+                    this.projects[project_index].marker = marker;
+                    this.persist();
+                    cx.notify();
+                });
+            })
+    };
+    let color_option = option.clone();
+    menu.submenu_with_icon(
+        Some(Icon::new(IconName::Palette)),
+        "Project color",
+        window,
+        cx,
+        move |menu, _, _| {
+            let choice = |label, color| color_option(label, MarkerOverrides { color, ..current });
+            let mut menu = menu
+                .scrollable(true)
+                .check_side(gpui_kit::component::Side::Right)
+                .item(choice("Automatic", None))
+                .separator();
+            for color in ProjectColor::ALL {
+                menu = menu.item(choice(color.swatch().0, Some(color)));
+            }
+            menu
+        },
+    )
+    .submenu_with_icon(
+        Some(current.resolve(automatic).render_icon(false, palette)),
+        "Project icon",
+        window,
+        cx,
+        move |menu, _, _| {
+            let choice = |label, icon| option(label, MarkerOverrides { icon, ..current });
+            let mut menu = menu
+                .scrollable(true)
+                .check_side(gpui_kit::component::Side::Right)
+                .item(choice("Automatic", None))
+                .separator();
+            for icon in ProjectIcon::ALL {
+                menu = menu.item(choice(icon.symbol(false).0, Some(icon)));
+            }
+            menu
+        },
+    )
+}
 
 fn sidebar_row() -> Div {
     div()
@@ -580,6 +645,9 @@ impl Workspace {
                 .sync
                 .in_progress
                 .contains(&(project.path.clone(), project.ssh_host.clone()));
+            let marker = project.resolved_marker();
+            let color = palette.project_color(marker.color);
+            let project_view = cx.entity().clone();
             let header = sidebar_row()
                 .id(("project", project_index))
                 .when(nested_sidebar, |header| {
@@ -613,17 +681,17 @@ impl Workspace {
                                     this.toggle_project(project_index, cx);
                                 }))
                         })
-                        .child(
-                            Icon::new(if !has_sessions {
-                                IconName::Folder
-                            } else if collapsed {
+                        .child(if has_sessions {
+                            Icon::new(if collapsed {
                                 IconName::ChevronRight
                             } else {
                                 IconName::ChevronDown
                             })
                             .size(px(14.))
-                            .text_color(palette.color(MUTED)),
-                        ),
+                            .text_color(palette.color(MUTED))
+                        } else {
+                            marker.render_icon(false, palette)
+                        }),
                 )
                 .child(
                     div()
@@ -646,16 +714,7 @@ impl Workspace {
                                 }))
                         })
                         .when(has_sessions, |row| {
-                            row.child(
-                                Icon::new(if collapsed {
-                                    IconName::Folder
-                                } else {
-                                    IconName::FolderOpen
-                                })
-                                .size(rems(0.875))
-                                .flex_shrink_0()
-                                .text_color(palette.color(MUTED)),
-                            )
+                            row.child(marker.render_icon(!collapsed, palette))
                         })
                         .child(div().min_w_0().truncate().child(name)),
                 )
@@ -683,13 +742,13 @@ impl Workspace {
                         .gap_1()
                         .group_hover(row_group.clone(), |style| style.invisible())
                         .when(nested_sidebar, |metadata| {
-                            metadata.child(
-                                div()
-                                    .flex_1()
-                                    .min_w(px(0.))
-                                    .h(px(1.))
-                                    .bg(palette.color(BORDER).opacity(0.5)),
-                            )
+                            metadata.child(div().flex_1().min_w(px(0.)).h(px(1.)).bg(
+                                linear_gradient(
+                                    90.,
+                                    linear_color_stop(color.opacity(0.5), 0.),
+                                    linear_color_stop(color.opacity(0.12), 1.),
+                                ),
+                            ))
                         })
                         .child(
                             div()
@@ -760,6 +819,11 @@ impl Workspace {
                             this.open_picker(PickerStep::Agents { project_index }, window, cx);
                         })),
                 );
+            #[cfg(test)]
+            let header = header.test_support();
+            let header = header.context_menu(move |menu, window, cx| {
+                project_menu(menu, window, cx, &project_view, project_index)
+            });
             project_list = project_list.child(
                 div()
                     .id(("project-group", project_index))

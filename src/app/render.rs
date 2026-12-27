@@ -13,6 +13,15 @@ mod picker;
 mod sidebar;
 mod tool_group;
 
+impl ProjectMarker {
+    fn render_icon(self, open: bool, palette: theme::Palette) -> Icon {
+        Icon::new(self.icon.symbol(open).1)
+            .size(rems(0.875))
+            .flex_shrink_0()
+            .text_color(palette.project_color(self.color))
+    }
+}
+
 /// Maximum width of the conversation and composer, for comfortable line length.
 const CHAT_COLUMN_WIDTH: f32 = 760.;
 /// Align reply text with labels following a 14px activity icon and 8px gap.

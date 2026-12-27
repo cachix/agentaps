@@ -401,6 +401,7 @@ mod tests {
             });
         }
         ProjectView {
+            marker: Default::default(),
             path: "project".into(),
             ssh_host: None,
             branch: "feature".into(),

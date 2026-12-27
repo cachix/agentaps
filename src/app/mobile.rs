@@ -388,26 +388,7 @@ impl Workspace {
                             (path, None)
                         }
                     };
-                    if let Some(index) = self
-                        .projects
-                        .iter()
-                        .position(|existing| existing.path == path && existing.ssh_host == ssh_host)
-                    {
-                        index
-                    } else {
-                        self.projects.push(ProjectView {
-                            sync_counts: None,
-                            branch: ssh_host.clone().unwrap_or_else(|| branch(&path)),
-                            path: path.clone(),
-                            ssh_host: ssh_host.clone(),
-                            agents: Vec::new(),
-                        });
-                        self.picker.folder_search.add_recent(match &ssh_host {
-                            Some(host) => PathBuf::from(crate::remote::project_label(host, &path)),
-                            None => path,
-                        });
-                        self.projects.len() - 1
-                    }
+                    self.ensure_project(path, ssh_host)
                 };
                 let (agent_id, _) = self.create_agent_for_project(project_index, command, name, cx);
                 return Ok(Response::SessionCreated { agent_id });
@@ -511,6 +492,7 @@ pub(super) fn verify_session_switching_and_mobile_routing(
             let mut second_agent = test_agent(ProtocolVersion::V2);
             second_agent.config.id = 102;
             this.projects = vec![ProjectView {
+                marker: Default::default(),
                 path: root.to_owned(),
                 ssh_host: None,
                 branch: "main".into(),

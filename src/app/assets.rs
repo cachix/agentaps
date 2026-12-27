@@ -21,6 +21,17 @@ gpui_kit::assets::icon_assets!(
         Gauge,
         MessageSquarePlus,
         GitCompareArrows,
+        Code,
+        Server,
+        Cloud,
+        Package,
+        ShoppingBag,
+        Rocket,
+        Database,
+        Flame,
+        TreePine,
+        Coffee,
+        Zap,
         GitFork
     ]
 );

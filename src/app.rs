@@ -8,6 +8,7 @@ use crate::discovery::{AgentChoice, installed_agents, known_agent, score};
 use crate::file_search::{FileSearch, scan_project};
 use crate::folder_search::FolderSearch;
 use crate::images::ImageStore;
+use crate::project_marker::{Color as ProjectColor, MarkerOverrides, ProjectIcon, ProjectMarker};
 use crate::theme::*;
 use crate::{config, theme};
 #[cfg(test)]
@@ -362,12 +363,21 @@ fn completed_file_text(
 struct ProjectView {
     path: PathBuf,
     ssh_host: Option<String>,
+    marker: MarkerOverrides,
     branch: String,
     sync_counts: Option<(usize, usize)>,
     agents: Vec<AgentView>,
 }
 
 impl ProjectView {
+    fn automatic_marker(&self) -> ProjectMarker {
+        ProjectMarker::for_folder(&self.path, self.ssh_host.as_deref())
+    }
+
+    fn resolved_marker(&self) -> ProjectMarker {
+        self.marker.resolve(self.automatic_marker())
+    }
+
     fn display_path(&self) -> String {
         self.ssh_host.as_ref().map_or_else(
             || self.path.display().to_string(),
@@ -1025,6 +1035,7 @@ impl Workspace {
             .projects
             .into_iter()
             .map(|project| ProjectView {
+                marker: project.marker,
                 branch: project
                     .ssh_host
                     .clone()
@@ -1395,6 +1406,7 @@ impl Workspace {
                 .map(|index| {
                     let project = &self.projects[index];
                     ProjectConfig {
+                        marker: project.marker,
                         path: project.path.clone(),
                         ssh_host: project.ssh_host.clone(),
                         agents: project.agents.iter().map(AgentView::snapshot).collect(),
@@ -1759,6 +1771,7 @@ impl Workspace {
             index
         } else {
             self.projects.push(ProjectView {
+                marker: MarkerOverrides::default(),
                 branch: ssh_host.clone().unwrap_or_else(|| branch(&path)),
                 sync_counts: None,
                 path: path.clone(),

@@ -61,6 +61,11 @@ pub(crate) fn palette(cx: &App) -> Palette {
 }
 
 impl Palette {
+    pub(crate) fn project_color(self, color: crate::project_marker::Color) -> Hsla {
+        let (_, light, dark) = color.swatch();
+        rgb(if self.mode.is_dark() { dark } else { light }).into()
+    }
+
     pub(crate) fn color(self, role: u32) -> Hsla {
         if self.branded {
             return brand_color(role, self.mode);

@@ -336,7 +336,7 @@ impl Workspace {
                     .text_color(palette.color(MUTED))
                     .cursor_pointer()
                     .hover(|style| style.text_color(palette.color(TEXT)))
-                    .child(Icon::new(IconName::FolderOpen).size(rems(0.875)))
+                    .child(project.resolved_marker().render_icon(true, palette))
                     .child(div().min_w_0().truncate().child(location.clone()))
                     .tooltip(move |window, cx| {
                         Tooltip::new(format!("Change folder: {location}")).build(window, cx)

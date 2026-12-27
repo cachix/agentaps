@@ -210,6 +210,12 @@ pub struct ProjectConfig {
     pub path: PathBuf,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ssh_host: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "known_or_default",
+        skip_serializing_if = "crate::project_marker::MarkerOverrides::is_default"
+    )]
+    pub marker: crate::project_marker::MarkerOverrides,
     #[serde(default)]
     pub agents: Vec<AgentConfig>,
 }
@@ -747,6 +753,23 @@ mod tests {
         assert!(!needs_migration);
 
         fs::remove_dir_all(base).unwrap();
+    }
+
+    #[test]
+    fn projects_without_known_markers_still_load() {
+        for json in [
+            r#"{"path":"/project"}"#,
+            r#"{"path":"/project","marker":{"color":"future_color"}}"#,
+        ] {
+            let project: ProjectConfig = serde_json::from_str(json).unwrap();
+            assert!(project.marker.is_default());
+            assert!(
+                serde_json::to_value(project)
+                    .unwrap()
+                    .get("marker")
+                    .is_none()
+            );
+        }
     }
 
     #[test]

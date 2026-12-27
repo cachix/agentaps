@@ -114,6 +114,17 @@ fn workspace_view_keeps_sidebar_selection_exclusive() {
 
 #[test]
 fn sidebar_icons_are_bundled() {
+    for icon in ProjectIcon::ALL {
+        for open in [true, false] {
+            let path = icon.symbol(open).1.path();
+            assert!(
+                gpui_kit::AssetSource::load(&AppAssets, &path)
+                    .unwrap()
+                    .is_some(),
+                "{path}"
+            );
+        }
+    }
     assert!(
         gpui_kit::AssetSource::load(&AppAssets, "icons/inbox.svg")
             .unwrap()
@@ -869,6 +880,7 @@ fn verify_diff_review(
         workspace.update(cx, |this, cx| {
             this.deferred_connections.clear();
             this.projects = vec![ProjectView {
+                marker: Default::default(),
                 path: path.join("review"),
                 ssh_host: None,
                 branch: "main".into(),
@@ -1030,6 +1042,7 @@ fn verify_cli_new_session(
             );
             let connection_id = source.connection.as_ref().unwrap().id;
             this.projects = vec![ProjectView {
+                marker: Default::default(),
                 path: path.to_owned(),
                 ssh_host: None,
                 branch: "main".into(),
@@ -1222,6 +1235,7 @@ fn verify_context_compaction(
             agent.connection =
                 Some(Connection::spawn(711, &["cat".into()], path, None, None, events_tx).unwrap());
             this.projects = vec![ProjectView {
+                marker: Default::default(),
                 path: path.to_owned(),
                 ssh_host: None,
                 branch: "main".into(),
@@ -1294,6 +1308,7 @@ fn verify_resets_and_folder_moves_preserve_harness_references(
             original.config.custom_title = Some("Previous session name".into());
             original.log(Role::User, "Previous conversation");
             this.projects = vec![ProjectView {
+                marker: Default::default(),
                 path: path.to_owned(),
                 ssh_host: None,
                 branch: "main".into(),
@@ -1331,6 +1346,7 @@ fn verify_resets_and_folder_moves_preserve_harness_references(
             this.projects[0].agents[0].controller.session_id = Some("reset-session".into());
             this.projects[0].agents[0].config.session_has_activity = true;
             this.projects.push(ProjectView {
+                marker: Default::default(),
                 path: path.join("other"),
                 ssh_host: None,
                 branch: "main".into(),
@@ -1406,6 +1422,7 @@ fn verify_workspace_shortcuts(workspace: &Entity<Workspace>, cx: &mut gpui_kit::
                 }
             });
             this.projects = vec![ProjectView {
+                marker: Default::default(),
                 path: PathBuf::from("."),
                 ssh_host: None,
                 branch: String::new(),
@@ -1547,6 +1564,7 @@ fn verify_inline_session_renaming(
             agent.config.id = agent_id;
             agent.config.command.clear();
             this.projects = vec![ProjectView {
+                marker: Default::default(),
                 path: PathBuf::from("."),
                 ssh_host: None,
                 branch: String::new(),
@@ -1775,6 +1793,7 @@ fn verify_settings_apply_and_persist(
             agent.config.command.clear();
             agent.status = Status::Connecting;
             this.projects = vec![ProjectView {
+                marker: Default::default(),
                 path: path.to_owned(),
                 ssh_host: None,
                 branch: "main".into(),
@@ -2093,6 +2112,7 @@ fn verify_notifications_for_background_sessions(
                 }
             });
             this.projects = vec![ProjectView {
+                marker: Default::default(),
                 path: path.to_owned(),
                 ssh_host: None,
                 branch: "main".into(),
@@ -2207,6 +2227,7 @@ fn verify_streaming_reply_scroll(
             agent.config.id = 501;
             agent.log(Role::Agent, "A long reply.\n\n".repeat(100));
             this.projects = vec![ProjectView {
+                marker: Default::default(),
                 path: path.to_owned(),
                 ssh_host: None,
                 branch: "main".into(),
@@ -2505,6 +2526,7 @@ fn verify_split_panes(
                 });
             }
             this.projects = vec![ProjectView {
+                marker: Default::default(),
                 path: path.to_owned(),
                 ssh_host: None,
                 branch: "main".into(),
@@ -2689,6 +2711,7 @@ fn verify_split_panes(
             });
             let other_path = path.join("other-checkout");
             this.projects.push(ProjectView {
+                marker: Default::default(),
                 path: other_path.clone(),
                 ssh_host: None,
                 branch: "main".into(),
@@ -2908,6 +2931,7 @@ fn verify_archiving_releases_and_reconnects_agents(
             second.config.id = 902;
             second.config.command.clear();
             this.projects = vec![ProjectView {
+                marker: Default::default(),
                 path: path.to_path_buf(), ssh_host: None, branch: "main".into(), sync_counts: None,
                 agents: vec![AgentView { controller: first, elicitations: Vec::new() }, AgentView { controller: second, elicitations: Vec::new() }],
             }];
@@ -2975,6 +2999,7 @@ fn verify_project_archiving(workspace: &Entity<Workspace>, cx: &mut gpui_kit::Vi
             };
             this.projects = vec![
                 ProjectView {
+                    marker: Default::default(),
                     path: PathBuf::from("/projects/archive"),
                     ssh_host: None,
                     branch: "main".into(),
@@ -2982,6 +3007,7 @@ fn verify_project_archiving(workspace: &Entity<Workspace>, cx: &mut gpui_kit::Vi
                     agents: vec![agent(801, false), agent(802, false), agent(803, true)],
                 },
                 ProjectView {
+                    marker: Default::default(),
                     path: PathBuf::from("/projects/keep"),
                     ssh_host: None,
                     branch: "main".into(),
@@ -3048,6 +3074,7 @@ fn verify_project_session_sidebar(
             };
             this.projects = vec![
                 ProjectView {
+                    marker: Default::default(),
                     path: PathBuf::from("/projects/first"),
                     ssh_host: None,
                     branch: "main".into(),
@@ -3059,6 +3086,7 @@ fn verify_project_session_sidebar(
                     ],
                 },
                 ProjectView {
+                    marker: Default::default(),
                     path: PathBuf::from("/projects/second"),
                     ssh_host: Some("remote".into()),
                     branch: "topic".into(),
@@ -3107,6 +3135,12 @@ fn verify_project_session_sidebar(
             this.toggle_project(0, cx);
             this.toggle_project(1, cx);
             assert_eq!(this.view, view, "collapsing keeps the conversation open");
+            let marker = MarkerOverrides {
+                color: Some(ProjectColor::Teal),
+                icon: Some(ProjectIcon::Cloud),
+            };
+            this.projects[1].marker = marker;
+            let automatic = this.projects[0].resolved_marker();
             this.move_project(0, 1, cx);
             assert_eq!(this.sidebar_projects(), vec![1, 0]);
             assert_eq!(ids(this, ""), vec![404, 401, 402]);
@@ -3121,6 +3155,9 @@ fn verify_project_session_sidebar(
                 serde_json::from_slice(&serde_json::to_vec(&this.config()).unwrap()).unwrap();
             assert_eq!(saved.projects[0].path, PathBuf::from("/projects/second"));
             assert_eq!(saved.projects[0].ssh_host.as_deref(), Some("remote"));
+            assert_eq!(saved.projects[0].marker, marker);
+            assert!(saved.projects[1].marker.is_default());
+            assert_eq!(this.projects[0].resolved_marker(), automatic);
             assert_eq!(
                 saved.projects[0]
                     .agents
@@ -3274,6 +3311,35 @@ fn verify_project_session_sidebar(
         window.render_frame(cx);
         assert!(window.try_find(("session-pr", 401u64)).is_none());
     });
+
+    let violet = Some(ProjectColor::Violet);
+    let code = Some(ProjectIcon::Code);
+    for (keys, color, icon) in [
+        ("down right down down enter", violet, None),
+        ("down down right down down enter", violet, code),
+        ("down right enter", None, code),
+        ("down down right enter", None, None),
+    ] {
+        let header = cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.find(("project", 0usize)).bounds().center()
+        });
+        cx.simulate_mouse_down(header, MouseButton::Right, Default::default());
+        cx.simulate_mouse_up(header, MouseButton::Right, Default::default());
+        cx.run_until_parked();
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        cx.update(|_, cx| {
+            let this = workspace.read(cx);
+            let project = &this.projects[0];
+            assert_eq!(project.marker, MarkerOverrides { color, icon });
+            let resolved = project.resolved_marker();
+            assert_eq!(resolved.color, color.unwrap_or(ProjectColor::Indigo));
+            assert_eq!(resolved.icon, icon.unwrap_or(ProjectIcon::Shop));
+            assert!(!this.collapsed_projects.contains(&0));
+            assert_eq!(this.config().projects[0].marker, project.marker);
+        });
+    }
 }
 
 fn verify_project_agent_picker(

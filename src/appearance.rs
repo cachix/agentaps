@@ -452,6 +452,12 @@ mod tests {
                 let sidebar = background.blend(palette.color(SIDEBAR));
                 let selected = sidebar.blend(palette.color(SELECTED));
                 let hovered = sidebar.blend(palette.color(HOVER));
+                for color in crate::project_marker::Color::ALL {
+                    for surface in [sidebar, hovered, background] {
+                        let ratio = contrast_ratio(palette.project_color(color), surface);
+                        assert!(ratio >= 3., "{choice:?} project {color:?}: {ratio:.2}:1");
+                    }
+                }
                 let conversation = background.blend(palette.color(AGENT_BUBBLE));
                 let inline_code = conversation.blend(theme.accent);
                 let code = inline_code_style(cx).color.unwrap();

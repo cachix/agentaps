@@ -22,6 +22,7 @@ mod mermaid_render;
 mod mobile;
 mod panes;
 mod persistence;
+mod project_marker;
 mod remote;
 mod session;
 #[cfg(unix)]
