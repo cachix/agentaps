@@ -1812,6 +1812,8 @@ fn verify_settings_apply_and_persist(
                 window,
                 cx,
             );
+            assert!(this.advance.enabled);
+            this.set_auto_advance(false, cx);
             this.set_send_key(SendKey::CtrlEnter, cx);
             this.set_reduced_motion(true, cx);
             assert!(cx.reduce_motion());
@@ -1820,6 +1822,7 @@ fn verify_settings_apply_and_persist(
     });
     let (saved, _) = config::load().expect("changing a setting should save the config");
     assert_eq!(saved.send_key, SendKey::CtrlEnter);
+    assert!(!saved.auto_advance);
     assert!(saved.reduced_motion);
 
     type_draft("first", cx);
@@ -1926,6 +1929,7 @@ fn verify_settings_apply_and_persist(
     cx.update(|_, cx| workspace.update(cx, |this, _| this.persistence.wait().unwrap()));
     let (saved, _) = config::load().unwrap();
     assert_eq!(saved.send_key, SendKey::Enter);
+    assert!(saved.auto_advance);
     assert_eq!(saved.font_scale, 1.0);
     assert!(!saved.reduced_motion);
     assert!(cx.update(|_, cx| !cx.reduce_motion()));
@@ -2532,7 +2536,6 @@ fn verify_auto_advance(
             this.set_send_key(SendKey::Enter, cx);
             this.sync_composer_send_key(cx);
             this.deferred_connections.clear();
-            this.set_auto_advance(true, cx);
             assert!(this.config().auto_advance);
             this.view = WorkspaceView::Empty;
             this.inactive_panes.clear();

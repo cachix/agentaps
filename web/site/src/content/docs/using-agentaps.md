@@ -39,7 +39,7 @@ Hold **Alt** and press an arrow key to focus the adjacent pane. **Alt+H/J/K/L** 
 
 ### Auto-advance
 
-Turn on **Auto-advance** in **Settings > Behavior** or the session **••• menu**. The setting is off by default and applies to the whole desktop workspace.
+**Auto-advance** is on by default for the whole desktop workspace. Turn it off in **Settings > Behavior** or the session **••• menu**. Agentaps remembers your choice.
 
 Send a reply to move to the next session that needs you. As you type, the **Reviewed** button changes to **Send** or **Queue** and shows which session will open next. Your message always goes to the conversation where you wrote it. If the destination stops needing attention or the send fails, you stay in place.
 

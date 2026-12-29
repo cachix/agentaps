@@ -604,7 +604,8 @@ impl Workspace {
     }
 
     pub(super) fn reset_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.set_nested_sidebar(Config::default().nested_sidebar, cx);
+        let defaults = Config::default();
+        self.set_nested_sidebar(defaults.nested_sidebar, cx);
         self.set_font(None, cx);
         self.select_theme(crate::appearance::Choice::default(), cx);
         self.set_font_scale(1.0, cx);
@@ -615,7 +616,7 @@ impl Workspace {
         self.set_send_key(SendKey::default(), cx);
         self.sync_composer_send_key(cx);
         self.set_notifications(true, cx);
-        self.set_auto_advance(false, cx);
+        self.set_auto_advance(defaults.auto_advance, cx);
         self.set_activity_tracking(true, cx);
         self.set_reduced_motion(false, cx);
         self.set_claude_executable(None, cx);

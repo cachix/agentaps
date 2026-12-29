@@ -6,7 +6,7 @@ Notable changes to Agentaps are recorded here.
 
 ### Added
 
-- Turn on **Auto-advance** to focus the next ready session after sending a reply or marking a turn reviewed. The send button shows which session opens next. If everyone is busy, Agentaps waits for the first result unless you start a new draft.
+- **Auto-advance** is on by default. After you send a reply or mark a turn reviewed, Agentaps focuses the next ready session. Turn it off in **Settings > Behavior** or the pane menu.
 
 - Match each desktop split pane to its sidebar row with a soft tint on the input box or terminal header. An outline shows focus. Choose **Pane color** in the pane menu to customize or reset the color.
 
