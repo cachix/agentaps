@@ -37,6 +37,31 @@ Use **Option** for **Alt** on macOS. Agentaps restores the pane layout and focus
 
 Hold **Alt** and press an arrow key to focus the adjacent pane. **Alt+H/J/K/L** also moves left, down, up, or right. Change these shortcuts under **Key Bindings** in Settings.
 
+### Auto-advance
+
+Turn on **Auto-advance** in **Settings > Behavior** or the session **••• menu**. The setting is off by default and applies to the whole desktop workspace.
+
+Send a reply to move to the next session that needs you. As you type, the **Reviewed** button changes to **Send** or **Queue** and shows which session will open next. Your message always goes to the conversation where you wrote it. If the destination stops needing attention or the send fails, you stay in place.
+
+Open the arrow menu beside the action to **Send & stay**, return to the **Previous session**, or select **Hold this pane**. When the composer is idle, use the session **••• menu** to go back or hold the pane. A pause icon or **Held** shows when a pane is excluded from Auto-advance. Clear **Hold this pane** to let it participate again.
+
+Agentaps prefers a ready session already visible in another pane. Among background sessions, questions and permission requests come first, followed by finished turns in the order they completed. Opening a finished turn leaves it ready until you reply or select **Reviewed**. Sessions with drafts are skipped.
+
+If everyone is busy when you send or select **Reviewed**, the composer shows **Waiting…**. Keyboard focus moves once, to the first available session that finishes or asks for input. If your current session finishes first, focus stays put. Starting a draft, switching panes, or using **Send & stay** cancels the wait.
+
+With two panes, the conversation you just left stays visible while you read. Start typing in the other pane to bring a waiting result into the previous one. A new result can fill that pane while you type without interrupting your draft.
+
+These shortcuts work in the composer with Auto-advance on. Custom key bindings take precedence.
+
+| Shortcut | Action |
+| --- | --- |
+| Your usual send shortcut | Send or queue the message and advance if a session is ready |
+| Ctrl+Shift+Enter | Send and stay in this session |
+| Alt+R | Mark a finished turn reviewed and advance without sending a message |
+| Alt+, | Return to your previous session |
+| Alt+. | Switch between two panes |
+| F8 | Open the next ready background session without marking this one reviewed |
+
 ### Terminal panes
 
 On Linux and macOS, choose **New terminal** on the project picker to open a shell directly in that pane. You can also open a terminal from any pane menu. **Split Terminal Right** and **Split Terminal Down** open one in a new pane. The shell starts in the pane’s local project folder, or your home folder when the pane has no project.

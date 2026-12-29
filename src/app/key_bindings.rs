@@ -613,6 +613,29 @@ impl Workspace {
         }
         if retired_default {
             cx.stop_propagation();
+        } else if composer
+            && self.advance.enabled
+            && event.input_preference != gpui_kit::InputPreference::CharacterInput
+        {
+            // User bindings above take precedence. Leave these keys alone outside
+            // the composer and whenever Auto-advance is off.
+            match event.keystroke.unparse().as_str() {
+                "ctrl-shift-enter" => self.send_composer(false, window, cx),
+                "alt-r" => self.review_and_advance(window, cx),
+                "alt-," => self.return_to_previous(window, cx),
+                "alt-." => {
+                    if let Some((&pane, _)) = self.inactive_panes.iter().next()
+                        && self.inactive_panes.len() == 1
+                        && self.pane_session(pane).is_some()
+                    {
+                        self.activate_pane(pane, cx);
+                        self.focus_session_input(window, cx);
+                    }
+                }
+                "f8" => self.open_next_ready(window, cx),
+                _ => return,
+            }
+            cx.stop_propagation();
         }
     }
 }

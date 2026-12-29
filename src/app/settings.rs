@@ -615,6 +615,7 @@ impl Workspace {
         self.set_send_key(SendKey::default(), cx);
         self.sync_composer_send_key(cx);
         self.set_notifications(true, cx);
+        self.set_auto_advance(false, cx);
         self.set_activity_tracking(true, cx);
         self.set_reduced_motion(false, cx);
         self.set_claude_executable(None, cx);
@@ -699,6 +700,20 @@ impl Workspace {
                                 ))
                             }),
                         settings_select(&page.send_key),
+                        palette,
+                    ),
+                    setting_row(
+                        div().flex().flex_col().gap_1().child("Auto-advance").child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.color(MUTED))
+                                .child("Go to the next ready session after sending a reply."),
+                        ),
+                        Switch::new("settings-auto-advance")
+                            .checked(self.advance.enabled)
+                            .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                                this.set_auto_advance(*checked, cx)
+                            })),
                         palette,
                     ),
                     setting_row(

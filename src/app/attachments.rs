@@ -166,6 +166,7 @@ impl Workspace {
                     Err(error) => self.notice = Some(Notice::Error(error)),
                 }
             }
+            self.prepare_advance(None, cx);
         }
         cx.notify();
     }
@@ -180,6 +181,7 @@ impl Workspace {
             && index < files.len()
         {
             files.remove(index);
+            self.prepare_advance(None, cx);
             cx.notify();
         }
     }
@@ -194,6 +196,7 @@ impl Workspace {
             && index < images.len()
         {
             images.remove(index);
+            self.prepare_advance(None, cx);
             cx.notify();
         }
     }
@@ -221,6 +224,7 @@ impl Workspace {
                     Err(error) => self.notice = Some(Notice::Error(error)),
                 }
             }
+            self.prepare_advance(None, cx);
         }
         cx.notify();
     }
@@ -257,7 +261,12 @@ impl Workspace {
             // Keep a completed recording with its originating session, even if another pane is active.
             if self.agent_mut(agent_id).is_some() {
                 match result {
-                    Ok(file) => self.draft_files.entry(agent_id).or_default().push(file),
+                    Ok(file) => {
+                        self.draft_files.entry(agent_id).or_default().push(file);
+                        if self.view.displayed_session() == self.session_location(agent_id) {
+                            self.prepare_advance(None, cx);
+                        }
+                    }
                     Err(error) => self.notice = Some(Notice::Error(error)),
                 }
             }

@@ -40,6 +40,7 @@ use std::{
 };
 
 mod activity;
+mod advance;
 mod agent;
 mod attachments;
 mod clone;
@@ -520,6 +521,7 @@ struct Workspace {
     pane_gesture: Option<panes::PaneGesture>,
     pane_layout: crate::panes::Layout,
     pane_id: u64,
+    advance: advance::AutoAdvance,
     next_pane_id: u64,
     inactive_panes: HashMap<u64, panes::PaneState>,
     pane_bounds: HashMap<u64, std::rc::Rc<std::cell::Cell<Bounds<gpui_kit::Pixels>>>>,
@@ -699,6 +701,14 @@ impl Workspace {
                 ) {
                     return;
                 }
+                // Clearing a submitted draft can deliver Change after focus has moved.
+                if this.advance.enabled
+                    && matches!(event, InputEvent::Change)
+                    && pane_id != this.pane_layout.focused
+                    && !input.read(cx).focus_handle(cx).is_focused(window)
+                {
+                    return;
+                }
                 this.activate_pane(pane_id, cx);
                 match event {
                     InputEvent::Change => {
@@ -718,6 +728,7 @@ impl Workspace {
                         this.conversation.file_selection = 0;
                         this.conversation.file_dismissed = false;
                         this.update_file_query(cx);
+                        this.prepare_advance(Some(window), cx);
                         cx.notify();
                     }
                     InputEvent::PressEnter {
@@ -794,6 +805,7 @@ impl Workspace {
         }
         if self.view.displayed_session() != view.displayed_session() {
             self.conversation.prompt_recall = None;
+            self.advance.claim(self.pane_id);
         }
         let project_index = view
             .displayed_session()
@@ -918,7 +930,8 @@ impl Workspace {
     }
 
     fn mark_displayed_agent_viewed(&mut self) {
-        if self.settings.is_none()
+        if !self.advance.enabled
+            && self.settings.is_none()
             && let Some(session) = self.view.displayed_session()
         {
             self.projects[session.project_index].agents[session.agent_index].mark_viewed();
@@ -1079,6 +1092,7 @@ impl Workspace {
             pane_gesture: None,
             pane_layout: crate::panes::Layout::default(),
             pane_id: 1,
+            advance: advance::AutoAdvance::new(config.auto_advance),
             next_pane_id: 2,
             inactive_panes: HashMap::new(),
             pane_bounds: HashMap::new(),
@@ -1420,6 +1434,7 @@ impl Workspace {
             font_scale: self.font_scale,
             theme: self.theme_choice,
             send_key: self.send_key,
+            auto_advance: self.advance.enabled,
             key_bindings: self.key_bindings.clone(),
             reduced_motion: self.reduced_motion,
             font: self.font.clone(),
@@ -1943,6 +1958,7 @@ impl Workspace {
             agent.controller.archive();
             agent.elicitations.clear();
             self.pending_completions.remove(&agent_id);
+            self.advance.forget(agent_id);
             self.deferred_connections.retain(|id| *id != agent_id);
             #[cfg(all(
                 feature = "rio-terminal",

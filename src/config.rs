@@ -244,6 +244,8 @@ pub struct Config {
     pub font_scale: f32,
     #[serde(default, deserialize_with = "known_or_default")]
     pub send_key: SendKey,
+    #[serde(default)]
+    pub auto_advance: bool,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub key_bindings: BTreeMap<String, String>,
     #[serde(default)]
@@ -380,6 +382,7 @@ impl Default for Config {
             sidebar_hidden: false,
             font_scale: default_font_scale(),
             send_key: SendKey::default(),
+            auto_advance: false,
             key_bindings: BTreeMap::new(),
             reduced_motion: false,
             font: None,
@@ -782,6 +785,7 @@ mod tests {
         assert_eq!(old.font_scale, 1.0);
         assert_eq!(old.theme, crate::appearance::Choice::Agentaps);
         assert_eq!(old.send_key, SendKey::Enter);
+        assert!(!old.auto_advance);
         assert!(!old.reduced_motion);
         assert!(old.font.is_none());
         assert!(!old.thoughts_expanded);
@@ -805,6 +809,7 @@ mod tests {
             font_scale: 1.25,
             theme: crate::appearance::Choice::SolarizedLight,
             send_key: SendKey::ShiftEnter,
+            auto_advance: true,
             key_bindings: BTreeMap::new(),
             reduced_motion: true,
             font: Some("Inter".into()),
@@ -833,6 +838,7 @@ mod tests {
         assert_eq!(restored.font_scale, 1.25);
         assert_eq!(restored.theme, crate::appearance::Choice::SolarizedLight);
         assert_eq!(restored.send_key, SendKey::ShiftEnter);
+        assert!(restored.auto_advance);
         assert!(restored.reduced_motion);
         assert_eq!(restored.font.as_deref(), Some("Inter"));
         assert!(restored.thoughts_expanded);

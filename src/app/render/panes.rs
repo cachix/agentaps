@@ -34,7 +34,16 @@ impl Workspace {
         let Some(marker) = workspace.pane_layout.marker(pane_id) else {
             return menu;
         };
-        let mut menu = menu;
+        let advance = view.clone();
+        let mut menu = menu.item(
+            PopupMenuItem::new("Auto-advance")
+                .checked(workspace.advance.enabled)
+                .on_click(move |_, _, cx| {
+                    advance.update(cx, |this, cx| {
+                        this.set_auto_advance(!this.advance.enabled, cx);
+                    });
+                }),
+        );
         for (label, direction, enabled, shell) in [
             ("Split Right", Some(Direction::Right), can_right, false),
             ("Split Down", Some(Direction::Down), can_down, false),

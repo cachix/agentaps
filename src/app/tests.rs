@@ -651,6 +651,7 @@ fn zoom_shortcuts_and_menu_actions_change_the_font_scale(cx: &mut gpui_kit::Test
         any(target_os = "linux", target_os = "macos")
     ))]
     verify_terminal_pane_menu(&restored, temp.path(), cx);
+    verify_auto_advance(&restored, temp.path(), cx);
     verify_pane_link_menu(&restored, cx);
     // SAFETY: restore the process environment modified for this test.
     unsafe {
@@ -2496,6 +2497,297 @@ fn verify_repository_cloning(
             this.close_pane(window, cx);
             assert_eq!(this.pane_id, original_pane);
         })
+    });
+}
+
+fn verify_auto_advance(
+    workspace: &Entity<Workspace>,
+    path: &Path,
+    cx: &mut gpui_kit::VisualTestContext,
+) {
+    use crate::panes::{Direction, Layout, Node};
+    use gpui_kit::test::TestWindowExt;
+
+    fn finish(
+        this: &mut Workspace,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        let id = this.projects[index].agents[0].config.id;
+        let before = this.attention(id);
+        this.projects[index].agents[0].handle_prompt_response(&json!({"stopReason":"end_turn"}));
+        this.notify_attention(id, before, window, cx);
+    }
+
+    let session = |project_index| SessionLocation {
+        project_index,
+        agent_index: 0,
+    };
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.settings = None;
+            this.diff.visible = false;
+            this.key_bindings.clear();
+            this.set_send_key(SendKey::Enter, cx);
+            this.sync_composer_send_key(cx);
+            this.deferred_connections.clear();
+            this.view = WorkspaceView::Empty;
+            this.inactive_panes.clear();
+            this.set_auto_advance(true, cx);
+            assert!(this.config().auto_advance);
+            this.projects = (8901..=8904)
+                .map(|id| {
+                    let mut controller = test_agent(ProtocolVersion::V1);
+                    controller.config.id = id;
+                    if id != 8901 {
+                        controller.handle_prompt_response(&json!({"stopReason":"end_turn"}));
+                    }
+                    ProjectView {
+                        marker: Default::default(),
+                        path: path.join(id.to_string()),
+                        ssh_host: None,
+                        branch: "main".into(),
+                        sync_counts: None,
+                        agents: vec![AgentView {
+                            controller,
+                            elicitations: vec![],
+                        }],
+                    }
+                })
+                .collect();
+            this.sidebar_order = vec![8901, 8902, 8903, 8904];
+            this.restore_panes(
+                Some(Layout {
+                    root: Node::Split {
+                        id: 1,
+                        direction: Direction::Right,
+                        ratio: 0.5,
+                        first: Box::new(Node::Pane {
+                            marker: Default::default(),
+                            id: 2,
+                            session: Some(8901),
+                        }),
+                        second: Box::new(Node::Pane {
+                            marker: Default::default(),
+                            id: 3,
+                            session: Some(8902),
+                        }),
+                    },
+                    focused: 2,
+                }),
+                window,
+                cx,
+            );
+            this.focus_session_input(window, cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("a enter");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        let this = workspace.read(cx);
+        assert_eq!(
+            this.projects[0].agents[0].config.pending_prompts,
+            [Prompt::from("a")]
+        );
+        assert_eq!(
+            this.pane_session(2),
+            Some(session(0)),
+            "keep the sent conversation while reading"
+        );
+        assert_eq!(this.view.displayed_session(), Some(session(1)));
+        assert!(this.composer_focused(window, cx));
+        assert!(
+            this.projects[1].agents[0].reviewable(),
+            "focus alone does not review a turn"
+        );
+    });
+    cx.simulate_keystrokes("b");
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            assert_eq!(this.pane_session(2), Some(session(2)));
+            assert_eq!(this.advance_destination(cx), Some(session(2)));
+            assert!(this.composer_focused(window, cx));
+            assert_eq!(this.conversation.composer.read(cx).value().as_ref(), "b");
+            // A new question must not redirect an existing draft.
+            this.projects[3].agents[0].permissions.push(Permission {
+                request_id: json!(9),
+                title: "Run tests?".into(),
+                description: None,
+                options: vec![],
+            });
+            assert_eq!(this.advance_destination(cx), Some(session(2)));
+            // A failed send must leave the draft and focus intact.
+            this.send_prompt(window, cx);
+            assert_eq!(this.view.displayed_session(), Some(session(1)));
+            assert_eq!(this.conversation.composer.read(cx).value().as_ref(), "b");
+            this.projects[1].agents[0].status = Status::Connecting;
+        });
+    });
+    cx.simulate_keystrokes("alt-,");
+    cx.update(|_, cx| {
+        let this = workspace.read(cx);
+        assert_eq!(this.view.displayed_session(), Some(session(0)));
+        assert_eq!(this.session_composers[&8902].read(cx).value().as_ref(), "b");
+    });
+    cx.simulate_keystrokes("alt-. ctrl-shift-enter");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            assert_eq!(this.view.displayed_session(), Some(session(1)));
+            assert_eq!(
+                this.projects[1].agents[0].config.pending_prompts,
+                [Prompt::from("b")]
+            );
+            this.show_session(session(2), window, cx);
+            this.toggle_hold(cx);
+            this.review_and_advance(window, cx);
+            assert_eq!(this.view.displayed_session(), Some(session(2)));
+            assert_eq!(this.projects[2].agents[0].status, Status::Idle);
+            this.toggle_hold(cx);
+            this.show_session(session(1), window, cx);
+            this.show_session(session(0), window, cx);
+            this.conversation
+                .composer
+                .update(cx, |input, cx| input.set_value("c", window, cx));
+            this.prepare_advance(Some(window), cx);
+            assert_eq!(this.advance_destination(cx), Some(session(3)));
+            this.projects[3].agents[0].permissions.clear();
+            this.projects[3].agents[0].status = Status::Working;
+            this.projects[2].agents[0].status = Status::Done;
+            assert_eq!(
+                this.advance_destination(cx),
+                None,
+                "a stale target does not fall through to another project"
+            );
+            this.send_prompt(window, cx);
+            assert_eq!(this.view.displayed_session(), Some(session(0)));
+
+            // Finish the right pane and leave no other ready sessions.
+            this.projects[2].agents[0].status = Status::Working;
+            let right = &mut this.projects[1].agents[0];
+            right.config.pending_prompts.clear();
+            right.handle_prompt_response(&json!({"stopReason":"end_turn"}));
+            this.conversation
+                .composer
+                .update(cx, |input, cx| input.set_value("d", window, cx));
+            this.prepare_advance(Some(window), cx);
+            this.send_prompt(window, cx);
+            assert_eq!(this.view.displayed_session(), Some(session(1)));
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("e");
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            assert_eq!(this.advance_destination(cx), None);
+            finish(this, 2, window, cx);
+            assert_eq!(this.pane_session(2), Some(session(2)));
+            assert_eq!(this.view.displayed_session(), Some(session(1)));
+            assert!(this.composer_focused(window, cx));
+            assert_eq!(this.conversation.composer.read(cx).value().as_ref(), "e");
+            assert_eq!(
+                this.advance_destination(cx),
+                None,
+                "a late result cannot change a draft's send action"
+            );
+            // Send the last reply while every other session is busy.
+            this.projects[2].agents[0].status = Status::Working;
+            this.projects[2].agents[0].active_work = true;
+            this.projects[1].agents[0].status = Status::Connecting;
+            this.send_prompt(window, cx);
+            finish(this, 0, window, cx);
+            assert!(!this.projects[0].agents[0].config.pending_prompts.is_empty());
+            assert_eq!(this.view.displayed_session(), Some(session(1)));
+            finish(this, 2, window, cx);
+            assert_eq!(
+                this.view.displayed_session(),
+                Some(session(2)),
+                "focus the other pane when it finishes first"
+            );
+            assert!(this.composer_focused(window, cx));
+            this.projects[2].agents[0].status = Status::Connecting;
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("f enter");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            finish(this, 3, window, cx);
+            assert_eq!(this.pane_session(2), Some(session(2)));
+            assert_eq!(this.pane_session(3), Some(session(3)));
+            assert_eq!(this.view.displayed_session(), Some(session(3)));
+            assert!(this.composer_focused(window, cx));
+
+            this.projects[2].agents[0].config.pending_prompts.clear();
+            finish(this, 2, window, cx);
+            assert_eq!(
+                this.view.displayed_session(),
+                Some(session(3)),
+                "stay on the first result"
+            );
+            this.projects[2].agents[0].status = Status::Working;
+            this.projects[2].agents[0].active_work = true;
+            this.projects[3].agents[0].status = Status::Connecting;
+        });
+    });
+    cx.simulate_keystrokes("g");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window
+            .within(("advance-action", 8904u64))
+            .click("popup", cx);
+        let mut menu = window.within("popup-menu");
+        assert_eq!(menu.find(0usize).label(), Some("Send & stay"));
+        assert_eq!(menu.find(1usize).label(), Some("Previous session"));
+        assert_eq!(menu.find(2usize).label(), Some("Hold this pane"));
+        menu.click(0usize, cx);
+        workspace.update(cx, |this, cx| {
+            assert_eq!(
+                this.projects[3].agents[0].config.pending_prompts,
+                [Prompt::from("g")]
+            );
+            finish(this, 2, window, cx);
+            assert_eq!(
+                this.view.displayed_session(),
+                Some(session(3)),
+                "send and stay"
+            );
+            this.projects[2].agents[0].status = Status::Working;
+            this.projects[2].agents[0].active_work = true;
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(workspace.read(cx).composer_focused(window, cx));
+        assert!(window.try_find(("advance-menu", 8904u64)).is_none());
+    });
+    cx.simulate_keystrokes("h enter");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert_eq!(
+            window.find(("advance-menu", 8904u64)).label(),
+            Some("Waiting…")
+        );
+        assert!(window.try_find(("advance-menu", 8903u64)).is_none());
+    });
+    cx.simulate_keystrokes("i");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            finish(this, 2, window, cx);
+            assert_eq!(this.view.displayed_session(), Some(session(3)));
+            assert_eq!(this.conversation.composer.read(cx).value().as_ref(), "i");
+            this.set_auto_advance(false, cx);
+            this.show_session(session(2), window, cx);
+            assert_eq!(this.projects[2].agents[0].status, Status::Idle);
+            this.persistence.wait().unwrap();
+        });
     });
 }
 
