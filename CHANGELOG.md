@@ -26,6 +26,8 @@ Notable changes to Agentaps are recorded here.
 
 ### Fixed
 
+- Restore document focus before opening WebAuthn prompts so phone unlock works on iOS Safari and Brave.
+
 - Refresh the pairing QR code when the Web Connect address changes. If the phone is on a different site, Remote Control now shows both addresses and where to change the setting.
 
 - Keep your reading position while long desktop replies stream, including replies with large code blocks. Scroll back to the bottom to resume following new text.
