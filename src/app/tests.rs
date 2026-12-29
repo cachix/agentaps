@@ -2532,10 +2532,10 @@ fn verify_auto_advance(
             this.set_send_key(SendKey::Enter, cx);
             this.sync_composer_send_key(cx);
             this.deferred_connections.clear();
-            this.view = WorkspaceView::Empty;
-            this.inactive_panes.clear();
             this.set_auto_advance(true, cx);
             assert!(this.config().auto_advance);
+            this.view = WorkspaceView::Empty;
+            this.inactive_panes.clear();
             this.projects = (8901..=8904)
                 .map(|id| {
                     let mut controller = test_agent(ProtocolVersion::V1);
