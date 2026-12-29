@@ -187,6 +187,20 @@ function connectionLabel(keyName, endpoint) {
 export function canUsePhoneUnlock() {
   return !!(globalThis.isSecureContext && globalThis.PublicKeyCredential && navigator.credentials?.create && navigator.credentials?.get);
 }
+// iOS WebKit only focuses the page when an editable element is focused. GPUI does not
+// focus its hidden input on touch taps and delayed mousedown can blur it, so restore it
+// before WebAuthn checks document.hasFocus().
+function focusForWebAuthn() {
+  if (typeof document === 'undefined') return;
+  document.querySelector('body > textarea')?.focus({ preventScroll: true });
+}
+if (typeof document !== 'undefined' && typeof navigator !== 'undefined'
+  && (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1))) {
+  document.addEventListener('pointerdown', focusForWebAuthn, true);
+  document.addEventListener('mousedown', event => {
+    if (document.activeElement === document.querySelector('body > textarea')) event.preventDefault();
+  }, true);
+}
 export async function saveConnection(passphrase, pairing) {
   if (Array.from(passphrase).length < 15) throw new Error('Use at least 15 characters for the unlock passphrase');
   const id = await connectionId(pairing);
@@ -243,6 +257,7 @@ function assertionOptions(id, prfSalt) {
 }
 export async function beginPasskeyEnrollment() {
   if (!canUsePhoneUnlock()) throw new Error('Phone unlock needs a compatible browser on HTTPS. Use a passphrase instead.');
+  focusForWebAuthn();
   const prfSalt = crypto.getRandomValues(new Uint8Array(32));
   const creation = navigator.credentials.create({ publicKey: {
     challenge: crypto.getRandomValues(new Uint8Array(32)),
@@ -263,6 +278,7 @@ export async function beginPasskeyEnrollment() {
   const id = bytesToHex(new Uint8Array(credential.rawId));
   let output = credential.getClientExtensionResults()?.prf?.results?.first;
   if (!output) {
+    focusForWebAuthn();
     const assertion = await navigator.credentials.get({ publicKey: assertionOptions(id, prfSalt) });
     output = prfOutput(assertion);
   }
@@ -302,6 +318,7 @@ export async function beginPasskeyUnlock(id) {
   const iv = hexToBytes(record.iv);
   const ciphertext = hexToBytes(record.ciphertext);
   if (prfSalt.length !== 32 || kdfSalt.length !== 16 || iv.length !== 12) throw new Error('Saved connection is damaged');
+  focusForWebAuthn();
   const assertion = await navigator.credentials.get({ publicKey: assertionOptions(record.credentialId, prfSalt) });
   if (!assertion || bytesToHex(new Uint8Array(assertion.rawId)) !== record.credentialId) {
     throw new Error('Wrong phone unlock credential');

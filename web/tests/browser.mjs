@@ -227,6 +227,28 @@ test('cancelled phone enrollment cannot save a connection', async () => {
   assert.equal(records.size, 0);
 });
 
+test('phone unlock focuses the DOM input before calling WebAuthn', async () => {
+  const events = [];
+  globalThis.document = {
+    querySelector: selector => ({
+      focus: options => events.push(['focus', selector, options.preventScroll]),
+    }),
+  };
+  navigator.credentials.create = async () => {
+    events.push(['create']);
+    return credential;
+  };
+  try {
+    await browser.beginPasskeyEnrollment();
+  } finally {
+    delete globalThis.document;
+  }
+  assert.deepEqual(events, [
+    ['focus', 'body > textarea', true],
+    ['create'],
+  ]);
+});
+
 test('phone unlock rejects credentials without PRF support', async () => {
   navigator.credentials.create = async () => ({ ...credential, getClientExtensionResults: () => ({}) });
   navigator.credentials.get = async () => ({ ...credential, getClientExtensionResults: () => ({}) });
