@@ -6,6 +6,8 @@ use gpui_kit::base::Selectable;
 use gpui_kit::component::attachment::{
     Attachment, AttachmentContent, AttachmentGroup, AttachmentMedia, AttachmentTitle,
 };
+use gpui_kit::component::button::{ButtonCustomVariant, DropdownButton};
+use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::scroll::Scrollbar;
 
@@ -313,6 +315,12 @@ impl Workspace {
                             }),
                     )
                     .min_w(px(220.));
+                let menu = menu.item(PopupMenuItem::separator());
+                let menu = if menu_view.read(cx).advance.enabled {
+                    Self::advance_menu_items(menu, pane_id, agent_id, None, &menu_view, cx)
+                } else {
+                    menu
+                };
                 Self::pane_menu_items(menu, pane_id, &menu_view, window, cx)
             });
         let reported = self.session_pull_requests(agent);
@@ -878,8 +886,8 @@ impl Workspace {
                         .id(("composer-image", index))
                         .axis(gpui_kit::Axis::Vertical)
                         .media(AttachmentMedia::new().src(self.images.path(image)))
-                        .on_remove(self.pane_listener(cx, move |this, _, _, cx| {
-                            this.remove_draft_image(agent_id, index, cx);
+                        .on_remove(self.pane_listener(cx, move |this, _, window, cx| {
+                            this.remove_draft_image(agent_id, index, window, cx);
                         }))
                 }))
                 .children(draft_files.iter().enumerate().map(|(index, file)| {
@@ -899,8 +907,8 @@ impl Workspace {
                         .content(
                             AttachmentContent::new().title(AttachmentTitle::new(file.name.clone())),
                         )
-                        .on_remove(self.pane_listener(cx, move |this, _, _, cx| {
-                            this.remove_draft_file(agent_id, index, cx);
+                        .on_remove(self.pane_listener(cx, move |this, _, window, cx| {
+                            this.remove_draft_file(agent_id, index, window, cx);
                         }))
                 }))
         });
@@ -937,8 +945,8 @@ impl Workspace {
                 style.border_color(palette.color(ACCENT))
             })
             .on_drop(
-                self.pane_listener(cx, |this, paths: &ExternalPaths, _, cx| {
-                    this.drop_paths(paths, cx);
+                self.pane_listener(cx, |this, paths: &ExternalPaths, window, cx| {
+                    this.drop_paths(paths, window, cx);
                 }),
             )
             .children(attachments.map(|attachments| div().px_2().pt_2().child(attachments)))
@@ -961,7 +969,7 @@ impl Workspace {
                                 Textarea::new(&self.conversation.composer)
                                     .appearance(false)
                                     .when(shell_mode, |textarea| textarea.pr(px(48.)))
-                                    .on_paste(move |item, _, cx| {
+                                    .on_paste(move |item, window, cx| {
                                         workspace
                                             .update(cx, |this, cx| {
                                                 if !this
@@ -969,7 +977,7 @@ impl Workspace {
                                                 {
                                                     return false;
                                                 }
-                                                this.paste_images(item, cx)
+                                                this.paste_images(item, window, cx)
                                             })
                                             .unwrap_or(false)
                                     }),
@@ -986,7 +994,10 @@ impl Workspace {
                                 )
                             }),
                     )
-                    .child(div().flex_shrink_0().child(action_button)),
+                    .children(self.render_advance_action(agent, can_send, pane_width, cx))
+                    .when(!self.advance.enabled || agent.active_work, |row| {
+                        row.child(div().flex_shrink_0().child(action_button))
+                    }),
             );
         let status = agent.active_work.then(|| {
             let label = if agent.cancel_requested {
@@ -1103,6 +1114,162 @@ impl Workspace {
             chat = chat.child(terminal);
         }
         chat
+    }
+
+    /// The pane menu keeps these actions accessible even with an empty composer.
+    fn advance_menu_items(
+        menu: PopupMenu,
+        pane: u64,
+        id: u64,
+        stay_label: Option<&'static str>,
+        view: &Entity<Self>,
+        cx: &App,
+    ) -> PopupMenu {
+        let item = |label: &'static str, action: fn(&mut Self, &mut Window, &mut Context<Self>)| {
+            let view = view.clone();
+            PopupMenuItem::new(label).on_click(move |_, window, cx| {
+                view.update(cx, |this, cx| {
+                    if this.activate_session_pane(pane, id, cx) {
+                        action(this, window, cx);
+                    }
+                });
+            })
+        };
+        let held = view.read(cx).advance.held.contains(&pane);
+        let back = view
+            .read(cx)
+            .advance
+            .previous
+            .is_some_and(|(_, prev)| prev != id);
+        menu.when_some(stay_label, |menu, label| {
+            menu.item(item(label, |this, window, cx| {
+                this.send_composer(false, window, cx);
+                this.focus_session_input(window, cx);
+            }))
+        })
+        .when(back, |menu| {
+            menu.item(item("Previous session", Self::return_to_previous))
+        })
+        .item(
+            item("Hold this pane", |this, window, cx| {
+                this.toggle_hold(cx);
+                this.focus_session_input(window, cx);
+            })
+            .checked(held),
+        )
+    }
+
+    /// Share the send slot with Reviewed. Keep Stop available while queuing a reply.
+    fn render_advance_action(
+        &self,
+        agent: &AgentView,
+        can_send: bool,
+        pane_width: f32,
+        cx: &mut Context<Self>,
+    ) -> Option<gpui_kit::AnyElement> {
+        if !self.advance.enabled {
+            return None;
+        }
+        let id = agent.config.id;
+        let pane = self.pane_id;
+        let held = self.advance.held.contains(&pane);
+        let queue = agent.active_work;
+        let review = agent.reviewable() && !self.busy_editing(id, cx);
+        let waiting = self.advance.waiting == Some(id);
+        if !can_send && !review && !held && !waiting {
+            return None;
+        }
+
+        let view = cx.entity().clone();
+        let menu = move |menu: PopupMenu, _: &mut Window, cx: &mut Context<PopupMenu>| {
+            let stay =
+                (can_send && !held).then_some(if queue { "Queue & stay" } else { "Send & stay" });
+            Self::advance_menu_items(menu.min_w(px(174.)), pane, id, stay, &view, cx)
+        };
+        let action = if can_send {
+            let verb = if queue { "Queue" } else { "Send" };
+            let shortcut = self.shortcut_label(Shortcut::Send);
+            let (label, tooltip) = if let Some(next) = self.advance_destination(cx) {
+                let project = &self.projects[next.project_index];
+                let config = &project.agents[next.agent_index].config;
+                let name = project
+                    .path
+                    .file_name()
+                    .unwrap_or_default()
+                    .to_string_lossy();
+                let title = config.session_title().unwrap_or(&name);
+                let target = if self
+                    .view
+                    .displayed_session()
+                    .is_some_and(|s| s.project_index == next.project_index)
+                {
+                    title
+                } else {
+                    &name
+                };
+                (
+                    format!("{verb}, then {target}"),
+                    format!("{verb} here, then open {name} · {title} ({shortcut})"),
+                )
+            } else {
+                (verb.to_owned(), format!("{verb} ({shortcut})"))
+            };
+            let palette = theme::palette(cx);
+            Button::new(("send-advance", id))
+                .custom(
+                    ButtonCustomVariant::new(cx)
+                        .color(palette.color(ACCENT_SURFACE))
+                        .foreground(palette.color(TEXT))
+                        .hover(palette.color(SELECTED))
+                        .active(palette.color(SELECTED)),
+                )
+                .label(label)
+                .max_w(px((pane_width * if queue { 0.32 } else { 0.39 }).min(210.)))
+                .tooltip(tooltip)
+                .on_click(
+                    self.pane_listener(cx, |this, _, window, cx| this.send_prompt(window, cx)),
+                )
+        } else if review {
+            Button::new(("review-result", id))
+                .ghost()
+                .label("Reviewed")
+                .tooltip("Mark reviewed without replying (Alt+R)")
+                .on_click(self.pane_listener(cx, |this, _, window, cx| {
+                    this.review_and_advance(window, cx)
+                }))
+        } else {
+            let (label, tooltip) = if held {
+                ("Held", "This pane is excluded from Auto-advance")
+            } else {
+                (
+                    "Waiting…",
+                    "Waiting for the next agent to finish or ask for input",
+                )
+            };
+            return Some(
+                Button::new(("advance-menu", id))
+                    .ghost()
+                    .small()
+                    .compact()
+                    .label(label)
+                    .tooltip(tooltip)
+                    .dropdown_caret(true)
+                    .dropdown_menu_with_anchor(Anchor::BottomRight, menu)
+                    .into_any_element(),
+            );
+        };
+        Some(
+            DropdownButton::new(("advance-action", id))
+                .small()
+                .button(
+                    action
+                        .compact()
+                        .when(held, |button| button.icon(IconName::Pause)),
+                )
+                .menu_accessibility_label("Auto-advance options")
+                .dropdown_menu_with_anchor(Anchor::BottomRight, menu)
+                .into_any_element(),
+        )
     }
 
     /// Actions that add content to the prompt, starting with files and images.

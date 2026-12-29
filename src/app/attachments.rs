@@ -58,17 +58,28 @@ fn clipboard_images(item: &ClipboardItem) -> Vec<ImageBytes> {
 }
 
 impl Workspace {
-    pub(super) fn paste_images(&mut self, item: &ClipboardItem, cx: &mut Context<Self>) -> bool {
+    pub(super) fn paste_images(
+        &mut self,
+        item: &ClipboardItem,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let images = clipboard_images(item);
         if images.is_empty() {
             return false;
         }
         self.attach_images(images, cx);
+        self.prepare_advance(window, cx);
         true
     }
 
-    pub(super) fn drop_paths(&mut self, paths: &ExternalPaths, cx: &mut Context<Self>) {
-        self.attach_paths(paths.paths(), cx);
+    pub(super) fn drop_paths(
+        &mut self,
+        paths: &ExternalPaths,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.attach_paths(paths.paths(), window, cx);
     }
 
     pub(super) fn choose_attachments(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -90,7 +101,7 @@ impl Workspace {
         });
         cx.spawn_in(window, async move |this, cx| {
             let result = selection.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 this.with_pane(pane_id, cx, |this, cx| {
                     this.conversation.file_dialog_open = false;
                     let current_session = this.view.displayed_session().map(|location| {
@@ -102,7 +113,7 @@ impl Workspace {
                         return;
                     }
                     match result {
-                        Ok(Ok(Some(paths))) => this.attach_paths(&paths, cx),
+                        Ok(Ok(Some(paths))) => this.attach_paths(&paths, window, cx),
                         Ok(Ok(None)) => {}
                         Ok(Err(error)) => {
                             this.notice = Some(Notice::Error(format!(
@@ -123,7 +134,7 @@ impl Workspace {
         .detach();
     }
 
-    fn attach_paths(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
+    fn attach_paths(&mut self, paths: &[PathBuf], window: &mut Window, cx: &mut Context<Self>) {
         let mut images = Vec::new();
         let mut files = Vec::new();
         for path in paths {
@@ -139,6 +150,7 @@ impl Workspace {
         if !files.is_empty() {
             self.attach_files(files, cx);
         }
+        self.prepare_advance(window, cx);
     }
 
     fn attach_files(&mut self, files: Vec<Result<ChatFile, String>>, cx: &mut Context<Self>) {
@@ -174,12 +186,14 @@ impl Workspace {
         &mut self,
         agent_id: u64,
         index: usize,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(files) = self.draft_files.get_mut(&agent_id)
             && index < files.len()
         {
             files.remove(index);
+            self.prepare_advance(window, cx);
             cx.notify();
         }
     }
@@ -188,12 +202,14 @@ impl Workspace {
         &mut self,
         agent_id: u64,
         index: usize,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         if let Some(images) = self.draft_images.get_mut(&agent_id)
             && index < images.len()
         {
             images.remove(index);
+            self.prepare_advance(window, cx);
             cx.notify();
         }
     }
@@ -243,7 +259,7 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn poll_voice_recording(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn poll_voice_recording(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(recording) = &mut self.voice_recording else {
             return;
         };
@@ -257,7 +273,12 @@ impl Workspace {
             // Keep a completed recording with its originating session, even if another pane is active.
             if self.agent_mut(agent_id).is_some() {
                 match result {
-                    Ok(file) => self.draft_files.entry(agent_id).or_default().push(file),
+                    Ok(file) => {
+                        self.draft_files.entry(agent_id).or_default().push(file);
+                        if self.view.displayed_session() == self.session_location(agent_id) {
+                            self.prepare_advance(window, cx);
+                        }
+                    }
                     Err(error) => self.notice = Some(Notice::Error(error)),
                 }
             }

@@ -6,6 +6,8 @@ Notable changes to Agentaps are recorded here.
 
 ### Added
 
+- **Auto-advance** is on by default. After you send a reply or mark a turn reviewed, Agentaps focuses the next ready session. Turn it off in **Settings > Behavior** or the pane menu.
+
 - Match each desktop split pane to its sidebar row with a soft tint on the input box or terminal header. An outline shows focus. Choose **Pane color** in the pane menu to customize or reset the color.
 
 - Recognize desktop projects by stable color and icon combinations based on the folder path and SSH host. Right-click a project to customize or reset either choice in the sidebar and conversation headers.
@@ -27,6 +29,8 @@ Notable changes to Agentaps are recorded here.
 - Track GitHub pull requests linked by each agent in its own sidebar row and session header. Keep the same PRs when the project changes branches, with batched, rate-limited status checks.
 
 ### Fixed
+
+- Auto-advance leaves open project pickers alone, skips held panes when waiting, and keeps both panes in use when a reply starts with an attachment. Clicking **Reviewed** now focuses the next result even after a sidebar search.
 
 - Restore document focus before opening WebAuthn prompts so phone unlock works on iOS Safari and Brave.
 

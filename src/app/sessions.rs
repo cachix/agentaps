@@ -408,7 +408,9 @@ impl Workspace {
     }
 
     pub(super) fn composer_has_draft(&self, agent_id: u64, cx: &App) -> bool {
-        !self.conversation.composer.read(cx).value().is_empty()
+        self.session_composers
+            .get(&agent_id)
+            .is_some_and(|input| !input.read(cx).value().is_empty())
             || self
                 .draft_images
                 .get(&agent_id)
@@ -483,6 +485,15 @@ impl Workspace {
     }
 
     pub(super) fn send_prompt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.send_composer(true, window, cx);
+    }
+
+    pub(super) fn send_composer(
+        &mut self,
+        advance: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let Some(session) = self.view.displayed_session() else {
             return;
         };
@@ -512,12 +523,22 @@ impl Workspace {
                 .update(cx, |input, cx| input.set_value("", window, cx));
             return;
         }
+        let next = if advance {
+            self.advance_destination(cx)
+        } else {
+            None
+        };
         if self.submit_prompt(session, prompt, cx) {
             self.draft_images.remove(&agent_id);
             self.draft_files.remove(&agent_id);
             self.conversation
                 .composer
                 .update(cx, |input, cx| input.set_value("", window, cx));
+            if advance {
+                self.finish_advance(agent_id, next, window, cx);
+            } else {
+                self.advance.forget(agent_id);
+            }
         }
     }
 
@@ -939,12 +960,13 @@ impl Workspace {
             }
         }
         if changed {
+            self.check_advance_wait(cx);
             self.persistence.dirty = true;
             cx.notify();
         }
         self.refresh_pending_sync_counts(cx);
         self.poll_mobile(cx);
-        self.poll_voice_recording(cx);
+        self.poll_voice_recording(window, cx);
         if let Some(error) = self.persistence.poll() {
             self.notice = Some(Notice::Error(format!("Could not save config: {error}")));
             cx.notify();

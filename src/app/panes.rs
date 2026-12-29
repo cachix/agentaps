@@ -101,6 +101,7 @@ impl Workspace {
             return false;
         }
         if self.pane_layout.focused != id {
+            self.advance.claim(id);
             self.pane_layout.focused = id;
             self.persistence.dirty = true;
             let project = self
@@ -487,6 +488,8 @@ impl Workspace {
         self.pane_layout.focused = id;
         self.activate_pane(neighbor, cx);
         self.inactive_panes.remove(&id);
+        self.advance.claim(id);
+        self.advance.held.remove(&id);
         self.pane_bounds.remove(&id);
         self.focus_pane_content(window, cx);
         self.persist();

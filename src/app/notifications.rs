@@ -38,13 +38,17 @@ impl Workspace {
         &mut self,
         agent_id: u64,
         before: Option<Attention>,
-        window: &Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let (Some(before), Some(after)) = (before, self.attention(agent_id)) else {
             return;
         };
         let finished = after.finished && !before.finished;
+        if self.advance.enabled && (finished || (before.requests == 0 && after.requests > 0)) {
+            self.advance.ready_since.insert(agent_id, Instant::now());
+            self.on_ready_sessions_changed(window, cx);
+        }
         let body = if after.requests > before.requests {
             "Needs your input"
         } else if finished {
