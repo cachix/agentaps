@@ -35,7 +35,7 @@ Shell processes end when the app exits and are not restored on restart.
 Run `devenv shell cargo run` to build and launch with all dependencies supplied.
 For builds without devenv, install the dependencies below.
 
-The terminal uses [Rio's embeddable Rust core](https://docs.rs/rio-vt/0.5.28/rio_vt/)
+The terminal uses [Rio's embeddable Rust core](https://docs.rs/rio-vt/0.6.0/rio_vt/)
 for VT parsing, scrollback, and PTY management, and GPUI for rendering.
 The reusable [gpui-rio workspace crate](https://github.com/cachix/agentaps/blob/main/crates/gpui-rio/README.md) owns the
 terminal adapter. Agentaps supplies its colors, monospace font, and zoom while

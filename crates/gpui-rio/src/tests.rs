@@ -1,4 +1,3 @@
-
 use super::{Terminal, TerminalOptions, TerminalStyle, TerminalTheme, key_bytes};
 use gpui_kit::{
     Context, Entity, IntoElement, Keystroke, Render, TestAppContext, Window, div, prelude::*,
@@ -21,6 +20,51 @@ fn encodes_interrupts_and_application_navigation() {
     assert_eq!(bytes("shift-tab", Mode::empty()), b"\x1b[Z");
     assert_eq!(bytes("ctrl-delete", Mode::empty()), b"\x1b[3;5~");
     assert!(key_bytes(&Keystroke::parse("a").unwrap(), Mode::empty()).is_none());
+}
+
+#[gpui_kit::test]
+fn answers_terminal_queries_in_order(cx: &mut TestAppContext) {
+    use rio_vt::performer::handler::{Handler, Processor};
+
+    let directory = tempfile::tempdir().unwrap();
+    let color = ColorRgb { r: 1, g: 2, b: 3 };
+    let theme = TerminalTheme::new(color, color, [color; 16]);
+    let terminal = cx.update(|cx| spawn("/bin/sh", directory.path(), theme, cx).unwrap());
+
+    // Capture replies before the PTY writer turns them into shell input.
+    let (sender, replies) = rio_vt::corcovado::channel::channel();
+    let writer = cx.update(|cx| {
+        terminal.update(cx, |terminal, _| {
+            terminal.bounds.size = gpui_kit::size(gpui_kit::px(640.), gpui_kit::px(480.));
+            let mut grid = terminal.grid.lock();
+            let mut parser = Processor::default();
+            // Background color, window size, clipboard, glyphs, then device status.
+            parser.advance(&mut *grid, b"\x1b]11;?\x07\x1b[14t\x1b]52;c;?\x07");
+            grid.glyph_query(0x41);
+            grid.glyph_query_grapheme(vec!['A']);
+            parser.advance(&mut *grid, b"\x1b[5n");
+            std::mem::replace(&mut terminal.sender, sender)
+        })
+    });
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(32));
+    cx.run_until_parked();
+    cx.update(|cx| terminal.update(cx, |terminal, _| terminal.sender = writer));
+
+    for expected in [
+        "\x1b]11;rgb:0101/0202/0303\x07",
+        "\x1b[4;480;640t",
+        "", // Decline clipboard access.
+        "", // Decline the glyph query.
+        "", // Decline the grapheme query.
+        "\x1b[0n",
+    ] {
+        let Msg::Reply(bytes) = replies.try_recv().unwrap() else {
+            panic!("expected a terminal reply");
+        };
+        assert_eq!(&*bytes, expected.as_bytes());
+    }
+    assert!(replies.try_recv().is_err());
 }
 
 struct TerminalView(Entity<Terminal>);

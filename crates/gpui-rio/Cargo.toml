@@ -1,6 +1,6 @@
 [package]
 name = "gpui-rio"
-version = "0.1.0"
+version = "0.1.1"
 edition = "2024"
 description = "Embeddable Rio terminal component for GPUI"
 license = "Apache-2.0"
@@ -10,7 +10,7 @@ categories = ["gui", "command-line-interface"]
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dependencies]
 anyhow = "1"
-rio-vt = "=0.5.28"
+rio-vt = "=0.6.0"
 
 [target.'cfg(any(target_os = "linux", target_os = "macos"))'.dev-dependencies]
 gpui-kit = { version = "=0.7.3", features = ["test-support"] }

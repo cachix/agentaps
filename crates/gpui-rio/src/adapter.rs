@@ -29,7 +29,7 @@ macro_rules! __bind_gpui {
                     square::Wide,
                     style::StyleFlags,
                 },
-                event::{EventListener, Msg, RioEvent, WindowId, WindowSize, sync::FairMutex},
+                event::{EventListener, Msg, RioEvent, WindowId, WindowSize, sync::TerminalLock},
                 performer::Machine,
                 selection::{Selection, SelectionType},
             };
@@ -58,6 +58,9 @@ macro_rules! __bind_gpui {
                         }
                         RioEvent::PtyWrite(..)
                         | RioEvent::ColorRequest(..)
+                        | RioEvent::ClipboardLoad(..)
+                        | RioEvent::GlyphProtocolQuery { .. }
+                        | RioEvent::GlyphProtocolGraphemeQuery { .. }
                         | RioEvent::TextAreaSizeRequest(..) => {
                             let _ = self.events.send(event);
                         }
@@ -75,7 +78,7 @@ macro_rules! __bind_gpui {
             }
 
             pub struct Terminal {
-                grid: Arc<FairMutex<Crosswords<Listener>>>,
+                grid: Arc<TerminalLock<Crosswords<Listener>>>,
                 sender: Sender<Msg>,
                 alive: Arc<AtomicBool>,
                 focus: FocusHandle,
@@ -115,7 +118,7 @@ macro_rules! __bind_gpui {
                         events,
                     };
                     let id = WindowId::from(0);
-                    let grid = Arc::new(FairMutex::new(Crosswords::new(
+                    let grid = Arc::new(TerminalLock::new(Crosswords::new(
                         CrosswordsSize::new(80, 24),
                         CursorShape::Block,
                         listener.clone(),
@@ -171,9 +174,11 @@ macro_rules! __bind_gpui {
                                                         height: f32::from(this.bounds.size.height) as u16,
                                                     })
                                                 }
-                                                _ => continue,
+                                                // Decline clipboard and glyph queries without
+                                                // leaving later replies queued behind them.
+                                                _ => String::new(),
                                             };
-                                            this.write(reply.into_bytes());
+                                            let _ = this.sender.send(Msg::Reply(reply.into_bytes().into()));
                                         }
                                         if listener.dirty.swap(false, Ordering::AcqRel) && this.visible {
                                             cx.notify();
