@@ -44,6 +44,8 @@ Notable changes to Agentaps are recorded here.
 
 ### Changed
 
+- Keep the built-in terminal responsive during heavy shell output with Rio 0.6.0.
+
 - Keep Mermaid rendering tests reliable on busy machines and verify that expired deadlines cancel rendering.
 
 - See Codex and Claude side by side in an expandable desktop screenshot on the redesigned homepage. The site now uses the Huddle logo.
