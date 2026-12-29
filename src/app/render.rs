@@ -1,5 +1,6 @@
 use super::*;
 use gpui_kit::component::Sizable;
+use gpui_kit::component::menu::PopupMenu;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::{Anchor, Div};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -20,6 +21,32 @@ impl ProjectMarker {
             .flex_shrink_0()
             .text_color(palette.project_color(self.color))
     }
+}
+
+fn color_submenu(
+    menu: PopupMenu,
+    title: &'static str,
+    window: &mut Window,
+    cx: &mut Context<PopupMenu>,
+    choice: impl Fn(&'static str, Option<ProjectColor>) -> PopupMenuItem + 'static,
+) -> PopupMenu {
+    menu.submenu_with_icon(
+        Some(Icon::new(IconName::Palette)),
+        title,
+        window,
+        cx,
+        move |menu, _, _| {
+            let mut menu = menu
+                .scrollable(true)
+                .check_side(gpui_kit::component::Side::Right)
+                .item(choice("Automatic", None))
+                .separator();
+            for color in ProjectColor::ALL {
+                menu = menu.item(choice(color.swatch().0, Some(color)));
+            }
+            menu
+        },
+    )
 }
 
 /// Maximum width of the conversation and composer, for comfortable line length.

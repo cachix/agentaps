@@ -29,12 +29,20 @@ impl Workspace {
         self.pane_view(id)?.displayed_session()
     }
 
+    pub(super) fn pane_color(&self, id: u64) -> Option<ProjectColor> {
+        let marker = self.pane_layout.marker(id)?;
+        if self.inactive_panes.is_empty() {
+            marker.color
+        } else {
+            Some(marker.color())
+        }
+    }
+
     pub(super) fn session_pane(&self, session: SessionLocation) -> Option<u64> {
         self.pane_layout
             .root
-            .panes()
-            .into_iter()
-            .find_map(|(id, _)| (self.pane_session(id) == Some(session)).then_some(id))
+            .find_pane(|id, _| self.pane_session(id) == Some(session))
+            .map(|(id, _)| id)
     }
 
     pub(super) fn pane_diff_counts(&self, project_index: usize) -> Option<(usize, usize)> {

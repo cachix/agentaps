@@ -30,24 +30,9 @@ fn project_menu(
             })
     };
     let color_option = option.clone();
-    menu.submenu_with_icon(
-        Some(Icon::new(IconName::Palette)),
-        "Project color",
-        window,
-        cx,
-        move |menu, _, _| {
-            let choice = |label, color| color_option(label, MarkerOverrides { color, ..current });
-            let mut menu = menu
-                .scrollable(true)
-                .check_side(gpui_kit::component::Side::Right)
-                .item(choice("Automatic", None))
-                .separator();
-            for color in ProjectColor::ALL {
-                menu = menu.item(choice(color.swatch().0, Some(color)));
-            }
-            menu
-        },
-    )
+    color_submenu(menu, "Project color", window, cx, move |label, color| {
+        color_option(label, MarkerOverrides { color, ..current })
+    })
     .submenu_with_icon(
         Some(current.resolve(automatic).render_icon(false, palette)),
         "Project icon",
@@ -273,6 +258,7 @@ impl Workspace {
     pub(super) fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let palette = theme::palette(cx);
         let nested_sidebar = self.nested_sidebar;
+        let colored_panes = self.pane_color(self.pane_layout.focused).is_some();
         let session_query = self.sidebar_search.read(cx).value().trim().to_owned();
         let searching = self.sidebar_search_origin.is_some();
         let archive_view = matches!(self.view, WorkspaceView::Archive { .. });
@@ -287,7 +273,8 @@ impl Workspace {
             }
         );
         let mut visible_sessions = 0;
-        let mut project_list = div().flex().flex_col().gap(rems(0.125));
+        let row_gap = rems(0.125);
+        let mut project_list = div().flex().flex_col().gap(row_gap);
         let mut session_rows: HashMap<usize, Vec<gpui_kit::AnyElement>> = HashMap::new();
         let mut projects_with_sessions = HashSet::new();
         let archived_count = self
@@ -312,6 +299,7 @@ impl Workspace {
             visible_sessions += 1;
             projects_with_sessions.insert(project_index);
             let open_pane = self.session_pane(location);
+            let pane_color = open_pane.and_then(|id| self.pane_color(id));
             let active = open_pane == Some(self.pane_layout.focused);
             let open = open_pane.is_some();
             let selected = if searching {
@@ -319,12 +307,14 @@ impl Workspace {
             } else {
                 active && self.view.highlighted_session() == Some(location)
             };
-            let row_color = if selected {
-                SELECTED
+            let row_color = if let Some(color) = pane_color {
+                palette.pane_highlight(color)
+            } else if selected {
+                palette.color(SELECTED)
             } else if open {
-                SURFACE
+                palette.color(SURFACE)
             } else {
-                SIDEBAR
+                palette.color(SIDEBAR)
             };
             let agent_id = agent.config.id;
             let order_index = self
@@ -349,12 +339,34 @@ impl Workspace {
             let row = sidebar_row()
                 .id(("agent", agent_id))
                 .group(row_group.clone())
+                .when(colored_panes, |row| row.ml_0().pl_1p5())
                 .pr(rems(1.875))
                 .cursor_pointer()
                 .when(!archived, |element| element.cursor_move())
-                .bg(palette.color(row_color))
+                .bg(row_color)
+                .when_some(pane_color, |row, color| {
+                    // Draw inside the row so focus changes never move the label.
+                    let outline = palette.project_color(color);
+                    row.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded_md()
+                            .border_1()
+                            .border_color(outline.opacity(if selected { 1. } else { 0. }))
+                            .when(!selected, |border| {
+                                border.group_hover(row_group.clone(), |style| {
+                                    style.border_color(outline.opacity(0.4))
+                                })
+                            }),
+                    )
+                })
                 .hover(|style| {
-                    let style = style.bg(palette.color(if selected { SELECTED } else { HOVER }));
+                    let style = style.bg(if selected || pane_color.is_some() {
+                        row_color
+                    } else {
+                        palette.color(HOVER)
+                    });
                     if nested_sidebar {
                         style
                     } else {
@@ -539,7 +551,7 @@ impl Workspace {
                         .flex()
                         .items_center()
                         .child(
-                            sidebar_action(palette, selected)
+                            sidebar_action(palette, selected && pane_color.is_none())
                                 .id(("archive-button", agent_id))
                                 .child(
                                     Icon::new(if archived {
@@ -847,9 +859,13 @@ impl Workspace {
                     })
                     .child(header)
                     .when(has_sessions && !collapsed, |group| {
-                        group
-                            .gap(rems(0.125))
-                            .child(div().flex().flex_col().children(rows))
+                        group.gap(row_gap).child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .when(colored_panes, |list| list.gap(row_gap))
+                                .children(rows),
+                        )
                     }),
             );
             rendered_project = true;

@@ -23,13 +23,17 @@ impl Workspace {
         menu: PopupMenu,
         pane_id: u64,
         view: &Entity<Self>,
-        cx: &App,
+        window: &mut Window,
+        cx: &mut Context<PopupMenu>,
     ) -> PopupMenu {
         let workspace = view.read(cx);
         let can_right = workspace.can_split_pane(pane_id, Direction::Right);
         let can_down = workspace.can_split_pane(pane_id, Direction::Down);
         let can_close = workspace.can_close_pane();
         let terminal = workspace.can_new_terminal_at(pane_id);
+        let Some(marker) = workspace.pane_layout.marker(pane_id) else {
+            return menu;
+        };
         let mut menu = menu;
         for (label, direction, enabled, shell) in [
             ("Split Right", Some(Direction::Right), can_right, false),
@@ -79,6 +83,26 @@ impl Workspace {
                     }),
             );
         }
+        let colors = view.clone();
+        let palette = theme::palette(cx);
+        let menu = color_submenu(menu, "Pane color", window, cx, move |label, color| {
+            let view = colors.clone();
+            let preview = color.unwrap_or_else(|| marker.automatic_color());
+            PopupMenuItem::new(label)
+                .icon(Icon::new(IconName::PanelRight).text_color(palette.project_color(preview)))
+                .checked(marker.color == color)
+                .on_click(move |_, _, cx| {
+                    view.update(cx, |this, cx| {
+                        if let Some(Node::Pane { marker, .. }) =
+                            this.pane_layout.root.find_mut(pane_id)
+                        {
+                            marker.color = color;
+                            this.persist();
+                            cx.notify();
+                        }
+                    });
+                })
+        });
         let view = view.clone();
         menu.item(
             PopupMenuItem::new("Close Pane")
@@ -119,8 +143,8 @@ impl Workspace {
                     .icon(IconName::Ellipsis)
                     .accessibility_label("Pane actions")
                     .tooltip("Pane actions")
-                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
-                        Self::pane_menu_items(menu, id, &view, cx)
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
+                        Self::pane_menu_items(menu, id, &view, window, cx)
                     }),
             )
             .child(self.pane_close_button(cx))
@@ -136,7 +160,7 @@ impl Workspace {
     ) -> gpui_kit::AnyElement {
         let palette = theme::palette(cx);
         match node {
-            Node::Pane { id, .. } => {
+            Node::Pane { id, marker, .. } => {
                 let id = *id;
                 let focus = if id == self.pane_id {
                     self.pane_focus.clone()
@@ -207,8 +231,8 @@ impl Workspace {
                             .relative()
                             .flex()
                             .flex_col()
-                            .child(menu.context_menu(move |menu, _, cx| {
-                                Self::pane_menu_items(menu, id, &view, cx)
+                            .child(menu.context_menu(move |menu, window, cx| {
+                                Self::pane_menu_items(menu, id, &view, window, cx)
                             }))
                             .when(!has_header, |pane| {
                                 pane.child(
@@ -260,7 +284,7 @@ impl Workspace {
                                     .left_0()
                                     .w_full()
                                     .h(px(2.))
-                                    .bg(palette.color(ACCENT)),
+                                    .bg(palette.project_color(marker.color())),
                             )
                         },
                     )

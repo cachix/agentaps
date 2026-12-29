@@ -66,6 +66,14 @@ impl Palette {
         rgb(if self.mode.is_dark() { dark } else { light }).into()
     }
 
+    pub(crate) fn pane_highlight(self, color: crate::project_marker::Color) -> Hsla {
+        crate::appearance::readable_tint(
+            self.color(SIDEBAR),
+            self.project_color(color),
+            &[self.color(MUTED), self.color(TEXT)],
+        )
+    }
+
     pub(crate) fn color(self, role: u32) -> Hsla {
         if self.branded {
             return brand_color(role, self.mode);

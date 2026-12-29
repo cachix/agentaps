@@ -6,6 +6,8 @@ Notable changes to Agentaps are recorded here.
 
 ### Added
 
+- Match each desktop split pane to its sidebar row with a soft tint on the input box or terminal header. An outline shows focus. Choose **Pane color** in the pane menu to customize or reset the color.
+
 - Recognize desktop projects by stable color and icon combinations based on the folder path and SSH host. Right-click a project to customize or reset either choice in the sidebar and conversation headers.
 
 - Lock Remote Control and unpair a saved desktop. If the desktop is offline, you can remove its connection from this browser only.

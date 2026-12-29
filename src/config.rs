@@ -358,7 +358,7 @@ fn known_agents_only<'de, D: serde::Deserializer<'de>>(
         .collect())
 }
 
-fn known_or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
+pub(crate) fn known_or_default<'de, D, T>(deserializer: D) -> Result<T, D::Error>
 where
     D: serde::Deserializer<'de>,
     T: serde::de::DeserializeOwned + Default,

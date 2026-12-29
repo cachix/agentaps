@@ -2739,6 +2739,7 @@ fn verify_split_panes(
     let saved = config::load().unwrap().0.pane_layout.unwrap();
     assert_eq!(saved.root.panes(), [(1, Some(701)), (3, Some(702))]);
     assert_eq!(saved.focused, 3);
+    verify_pane_colors(workspace, cx);
     // Exercise pane-bound callbacks after closing their source pane.
     let callback = cx.update(|_, cx| {
         workspace.update(cx, |this, cx| {
@@ -2909,6 +2910,86 @@ fn verify_split_panes(
             assert_eq!(this.view, WorkspaceView::Empty);
         });
     });
+}
+
+fn verify_pane_colors(workspace: &Entity<Workspace>, cx: &mut gpui_kit::VisualTestContext) {
+    use gpui_kit::test::TestWindowExt as _;
+
+    let size_before = cx.update(|window, _| window.viewport_size());
+    cx.simulate_resize(size(px(1800.), px(1000.)));
+    let project_marker = cx.update(|_, cx| {
+        workspace.update(cx, |this, cx| {
+            this.sidebar_hidden = false;
+            this.sidebar_active_only = false;
+            this.diff.visible = false;
+            cx.notify();
+            this.projects[0].marker
+        })
+    });
+    for (keys, color) in [
+        ("up up right down down enter", Some(ProjectColor::Violet)),
+        ("up up right enter", None),
+    ] {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            window.click("session-menu-701", cx);
+        });
+        cx.run_until_parked();
+        cx.simulate_keystrokes(keys);
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            let this = workspace.read(cx);
+            assert_eq!(this.projects[0].marker, project_marker);
+            assert_eq!(
+                this.config().pane_layout.unwrap().marker(1).unwrap().color,
+                color
+            );
+            for (nested, focused) in [(false, 1), (true, 3)] {
+                workspace.update(cx, |this, cx| {
+                    this.set_nested_sidebar(nested, cx);
+                    this.activate_pane(focused, cx);
+                    this.focus_session_input(window, cx);
+                });
+                window.render_frame(cx);
+                let palette = theme::palette(cx);
+                let this = workspace.read(cx);
+                let quads = window.painted_quads();
+                for (id, session, expected) in [
+                    (1, 701u64, color.unwrap_or(ProjectColor::Blue)),
+                    (3, 702, ProjectColor::Orange),
+                ] {
+                    let fill = palette.pane_highlight(expected);
+                    let row = window.find(("agent-title", session)).bounds().center();
+                    let conversation = if this.pane_id == id {
+                        &this.conversation
+                    } else {
+                        &this.inactive_panes[&id].conversation
+                    };
+                    let input = window
+                        .find(("input", conversation.composer.entity_id()))
+                        .bounds()
+                        .center();
+                    for point in [row, input] {
+                        let point = point.scale(window.scale_factor());
+                        assert!(
+                            quads.iter().any(|quad| {
+                                quad.background.as_solid() == Some(fill)
+                                    && quad.bounds.contains(&point)
+                            }),
+                            "pane {id} and sidebar session {session} should both use {expected:?} at {point:?}"
+                        );
+                        let outlined = quads.iter().any(|quad| {
+                            quad.border_color == palette.project_color(expected)
+                                && quad.bounds.contains(&point)
+                        });
+                        assert_eq!(outlined, id == focused, "pane {id} at {point:?}");
+                    }
+                }
+            }
+        });
+    }
+    cx.simulate_resize(size_before);
 }
 
 #[cfg(unix)]

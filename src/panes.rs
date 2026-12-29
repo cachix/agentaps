@@ -1,5 +1,7 @@
 //! Serializable desktop pane layout, independent of GPUI and agent processes.
+use crate::project_marker::Color;
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 
 pub(crate) const MIN_WIDTH: f32 = 320.;
 pub(crate) const MIN_HEIGHT: f32 = 280.;
@@ -55,12 +57,57 @@ impl Landing {
     }
 }
 
+/// Pane IDs are renumbered on restore. Keep the visible identity on the leaf.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PaneMarker {
+    #[serde(default)]
+    slot: usize,
+    #[serde(
+        default,
+        deserialize_with = "crate::config::known_or_default",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) color: Option<Color>,
+}
+
+impl PaneMarker {
+    pub(crate) fn automatic_color(self) -> Color {
+        // Keep saved slots stable and the project menu order independent. After
+        // blue and orange, prefer swatches far from earlier ones in both themes.
+        const ORDER: [Color; Color::ALL.len()] = [
+            Color::Blue,
+            Color::Orange,
+            Color::Green,
+            Color::Orchid,
+            Color::Lime,
+            Color::Rose,
+            Color::Teal,
+            Color::Indigo,
+            Color::Sand,
+            Color::Gold,
+            Color::Cyan,
+            Color::Violet,
+            Color::Coral,
+            Color::Mint,
+            Color::Copper,
+            Color::Sky,
+        ];
+        ORDER[self.slot % ORDER.len()]
+    }
+
+    pub(crate) fn color(self) -> Color {
+        self.color.unwrap_or_else(|| self.automatic_color())
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Node {
     Pane {
         id: u64,
         session: Option<u64>,
+        #[serde(default)]
+        marker: PaneMarker,
     },
     Split {
         id: u64,
@@ -83,6 +130,7 @@ impl Default for Layout {
             root: Node::Pane {
                 id: 1,
                 session: None,
+                marker: PaneMarker::default(),
             },
             focused: 1,
         }
@@ -92,10 +140,22 @@ impl Default for Layout {
 impl Node {
     pub(crate) fn panes(&self) -> Vec<(u64, Option<u64>)> {
         match self {
-            Self::Pane { id, session } => vec![(*id, *session)],
+            Self::Pane { id, session, .. } => vec![(*id, *session)],
             Self::Split { first, second, .. } => {
                 first.panes().into_iter().chain(second.panes()).collect()
             }
+        }
+    }
+
+    pub(crate) fn find_pane(
+        &self,
+        matches: impl Fn(u64, PaneMarker) -> bool + Copy,
+    ) -> Option<(u64, PaneMarker)> {
+        match self {
+            Self::Pane { id, marker, .. } => matches(*id, *marker).then_some((*id, *marker)),
+            Self::Split { first, second, .. } => first
+                .find_pane(matches)
+                .or_else(|| second.find_pane(matches)),
         }
     }
 
@@ -336,6 +396,12 @@ impl Node {
 }
 
 impl Layout {
+    pub(crate) fn marker(&self, pane_id: u64) -> Option<PaneMarker> {
+        self.root
+            .find_pane(|id, _| id == pane_id)
+            .map(|(_, marker)| marker)
+    }
+
     pub(crate) fn split(
         &mut self,
         target: u64,
@@ -343,6 +409,19 @@ impl Layout {
         split_id: u64,
         pane_id: u64,
     ) -> bool {
+        let mut marker = PaneMarker::default();
+        while self
+            .root
+            .find_pane(|_, used| {
+                // Reserve automatic colors for reset, and avoid custom colors on the first pass.
+                used.slot == marker.slot
+                    || (marker.slot < Color::ALL.len()
+                        && used.color == Some(marker.automatic_color()))
+            })
+            .is_some()
+        {
+            marker.slot += 1;
+        }
         let Some(node @ Node::Pane { .. }) = self.root.find_mut(target) else {
             return false;
         };
@@ -354,6 +433,7 @@ impl Layout {
             second: Box::new(Node::Pane {
                 id: pane_id,
                 session: None,
+                marker,
             }),
         };
         self.focused = pane_id;
@@ -376,14 +456,23 @@ impl Layout {
             node: &mut Node,
             next: &mut u64,
             valid: &[u64],
-            seen: &mut std::collections::HashSet<u64>,
+            seen: &mut HashSet<u64>,
+            slots: &mut HashSet<usize>,
             focused: u64,
             restored_focus: &mut Option<u64>,
         ) {
             let id = *next;
             *next += 1;
             match node {
-                Node::Pane { id: old, session } => {
+                Node::Pane {
+                    id: old,
+                    session,
+                    marker,
+                } => {
+                    // Legacy layouts have no markers and deserialize with slot zero.
+                    if !slots.insert(marker.slot) {
+                        marker.slot = (0..).find(|slot| slots.insert(*slot)).unwrap();
+                    }
                     if *old == focused && restored_focus.is_none() {
                         *restored_focus = Some(id);
                     }
@@ -407,8 +496,8 @@ impl Layout {
                     } else {
                         0.5
                     };
-                    visit(first, next, valid, seen, focused, restored_focus);
-                    visit(second, next, valid, seen, focused, restored_focus);
+                    visit(first, next, valid, seen, slots, focused, restored_focus);
+                    visit(second, next, valid, seen, slots, focused, restored_focus);
                 }
             }
         }
@@ -418,6 +507,7 @@ impl Layout {
             &mut self.root,
             &mut next,
             valid_sessions,
+            &mut Default::default(),
             &mut Default::default(),
             self.focused,
             &mut focused,
@@ -430,6 +520,81 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_panes_keep_distinct_markers_through_moves_and_restore() {
+        let mut layout: Layout = serde_json::from_str(
+            r#"{
+            "focused": 9,
+            "root": {"kind":"split","id":7,"direction":"right","ratio":0.5,
+                "first":{"kind":"pane","id":8,"session":101},
+                "second":{"kind":"pane","id":9,"session":102}}
+        }"#,
+        )
+        .unwrap();
+        layout.normalize(&[101, 102]);
+        let a = layout.marker(2).unwrap();
+        let b = layout.marker(3).unwrap();
+        assert_ne!(a.color(), b.color());
+        let Some(Node::Pane { marker, .. }) = layout.root.find_mut(3) else {
+            panic!()
+        };
+        marker.color = Some(Color::Rose);
+        layout.root = layout.root.moved(3, 2, Landing::Swap, 4).unwrap();
+        let mut restored: Layout =
+            serde_json::from_slice(&serde_json::to_vec(&layout).unwrap()).unwrap();
+        restored.normalize(&[102]);
+        assert_eq!(restored.root.panes(), [(2, Some(102)), (3, None)]);
+        assert_eq!(restored.marker(3), Some(a));
+        assert_eq!(restored.marker(2).unwrap().automatic_color(), b.color());
+        assert_eq!(restored.marker(2).unwrap().color(), Color::Rose);
+        assert!(restored.close(3));
+        assert!(restored.split(2, Direction::Down, 4, 5));
+        assert_eq!(restored.marker(5), Some(a));
+        assert_eq!(restored.marker(2).unwrap().color(), Color::Rose);
+    }
+
+    #[test]
+    fn unknown_pane_colors_fall_back_to_the_original_color() {
+        let marker: PaneMarker =
+            serde_json::from_str(r#"{"slot":1,"color":"future_color"}"#).unwrap();
+        assert_eq!(marker.color, None);
+        assert_eq!(marker.color(), Color::Orange);
+    }
+
+    #[test]
+    fn new_splits_avoid_colors_picked_for_other_panes() {
+        let mut layout = Layout::default();
+        let Node::Pane { marker, .. } = &mut layout.root else {
+            panic!()
+        };
+        marker.color = Some(Color::Orange);
+        assert!(layout.split(1, Direction::Right, 2, 3));
+        let new_color = layout.marker(3).unwrap().color();
+        assert_ne!(new_color, Color::Orange);
+        assert_ne!(new_color, layout.marker(1).unwrap().automatic_color());
+    }
+
+    #[test]
+    fn four_panes_start_with_distinct_hues() {
+        let mut layout = Layout::default();
+        assert!(layout.split(1, Direction::Right, 2, 3));
+        assert!(layout.split(1, Direction::Down, 4, 5));
+        assert!(layout.split(3, Direction::Down, 6, 7));
+        assert_eq!(
+            [1, 3, 5, 7].map(|id| layout.marker(id).unwrap().color()),
+            [Color::Blue, Color::Orange, Color::Green, Color::Orchid]
+        );
+    }
+
+    #[test]
+    fn automatic_pane_colors_use_the_whole_palette_before_repeating() {
+        let mut colors = HashSet::new();
+        for slot in 0..Color::ALL.len() {
+            let marker = PaneMarker { slot, color: None };
+            assert!(colors.insert(marker.color().swatch().0));
+        }
+    }
 
     #[test]
     fn mixed_splits_close_without_losing_sessions() {
@@ -448,7 +613,8 @@ mod tests {
             layout.root,
             Node::Pane {
                 id: 1,
-                session: Some(100)
+                session: Some(100),
+                marker: PaneMarker::default(),
             }
         );
         assert_eq!(layout.focused, 1);
@@ -518,6 +684,7 @@ mod tests {
                 first: Box::new(Node::Pane {
                     id: 1,
                     session: Some(7),
+                    marker: PaneMarker::default(),
                 }),
                 second: Box::new(Node::Split {
                     id: 1,
@@ -526,10 +693,12 @@ mod tests {
                     first: Box::new(Node::Pane {
                         id: 1,
                         session: Some(7),
+                        marker: PaneMarker::default(),
                     }),
                     second: Box::new(Node::Pane {
                         id: 1,
                         session: Some(8),
+                        marker: PaneMarker::default(),
                     }),
                 }),
             },

@@ -119,6 +119,17 @@ fn contrast_ratio(foreground: Hsla, background: Hsla) -> f32 {
     (text.max(background) + 0.05) / (text.min(background) + 0.05)
 }
 
+pub(crate) fn readable_tint(background: Hsla, tint: Hsla, text: &[Hsla]) -> Hsla {
+    [0.16, 0.12, 0.08]
+        .into_iter()
+        .map(|opacity| background.blend(tint.opacity(opacity)))
+        .find(|&fill| {
+            text.iter()
+                .all(|&color| contrast_ratio(color, fill) >= MIN_TEXT_CONTRAST)
+        })
+        .unwrap_or(background)
+}
+
 fn readable_text(color: Hsla, mode: ThemeMode, backgrounds: &[Hsla]) -> Hsla {
     let endpoint = if mode.is_dark() {
         gpui_kit::white()
@@ -453,6 +464,15 @@ mod tests {
                 let selected = sidebar.blend(palette.color(SELECTED));
                 let hovered = sidebar.blend(palette.color(HOVER));
                 for color in crate::project_marker::Color::ALL {
+                    let fill = sidebar.blend(palette.pane_highlight(color));
+                    assert_ne!(fill, sidebar, "{choice:?} pane {color:?} lost its tint");
+                    for role in [TEXT, MUTED] {
+                        let ratio = contrast_ratio(palette.color(role), fill);
+                        assert!(
+                            ratio >= MIN_TEXT_CONTRAST,
+                            "{choice:?} pane {color:?} role={role:x}: {ratio:.2}:1"
+                        );
+                    }
                     for surface in [sidebar, hovered, background] {
                         let ratio = contrast_ratio(palette.project_color(color), surface);
                         assert!(ratio >= 3., "{choice:?} project {color:?}: {ratio:.2}:1");

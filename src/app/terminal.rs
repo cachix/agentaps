@@ -407,6 +407,11 @@ impl Workspace {
                         .gap_1()
                         .px_4()
                         .py_1()
+                        .when(standalone, |header| {
+                            header.when_some(self.pane_color(pane_id), |header, color| {
+                                header.bg(palette.pane_highlight(color))
+                            })
+                        })
                         .child(
                             div()
                                 .flex_1()
@@ -467,7 +472,7 @@ impl Workspace {
                         .id(("terminal-body", agent_id))
                         .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
                         .child(terminal.entity.clone())
-                        .context_menu(move |menu, _, cx| {
+                        .context_menu(move |menu, window, cx| {
                             let copy = shell.clone();
                             let paste = shell.clone();
                             let menu = menu
@@ -481,7 +486,7 @@ impl Workspace {
                                     });
                                 }))
                                 .item(PopupMenuItem::separator());
-                            Self::pane_menu_items(menu, pane_id, &view, cx)
+                            Self::pane_menu_items(menu, pane_id, &view, window, cx)
                         }),
                 ),
         )

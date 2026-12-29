@@ -238,7 +238,7 @@ impl Workspace {
             .icon(IconName::Ellipsis)
             .accessibility_label("Session and pane actions")
             .tooltip("Session and pane")
-            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, cx| {
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, window, cx| {
                 let rename_view = menu_view.clone();
                 let reset_view = menu_view.clone();
                 let agent_view = menu_view.clone();
@@ -313,7 +313,7 @@ impl Workspace {
                             }),
                     )
                     .min_w(px(220.));
-                Self::pane_menu_items(menu, pane_id, &menu_view, cx)
+                Self::pane_menu_items(menu, pane_id, &menu_view, window, cx)
             });
         let reported = self.session_pull_requests(agent);
         let pr_count = reported.len();
@@ -904,8 +904,25 @@ impl Workspace {
                         }))
                 }))
         });
-        // A plain border that turns to the accent colour on focus, in place
-        // of the text area's own focus ring.
+        // Match the sidebar fill even when focus moves to another control.
+        let pane_color = self.pane_color(pane_id);
+        let background = match pane_color {
+            Some(color) => palette.pane_highlight(color),
+            None if self.theme_choice == crate::appearance::Choice::Agentaps => {
+                palette.color(SIDEBAR)
+            }
+            None => palette.input,
+        };
+        let border = match pane_color {
+            Some(color) => palette.project_color(color).opacity(if focused {
+                1.
+            } else if self.pane_layout.focused == pane_id {
+                0.75
+            } else {
+                0.3
+            }),
+            None => palette.color(if focused { ACCENT } else { BORDER }),
+        };
         let composer = div()
             .w_full()
             .min_w(px(0.))
@@ -914,14 +931,8 @@ impl Workspace {
             .gap_1()
             .rounded_lg()
             .border_1()
-            .border_color(palette.color(if focused { ACCENT } else { BORDER }))
-            .bg(
-                if self.theme_choice == crate::appearance::Choice::Agentaps {
-                    palette.color(SIDEBAR)
-                } else {
-                    palette.input
-                },
-            )
+            .border_color(border)
+            .bg(background)
             .drag_over::<ExternalPaths>(move |style, _, _, _| {
                 style.border_color(palette.color(ACCENT))
             })

@@ -22,6 +22,10 @@ Use **Record** beside the attachment menu, then **Stop** and Send, to have an au
 
 Open the **•••** menu in any pane, or right-click its background. Choose **Split Right** or **Split Down**, then select a session or create one. You can split the new pane again. To open a sidebar session in a right-hand split, right-click it and choose **Open to the Side**. In session search, **Option/Alt+Enter** opens the highlighted session to the side. **Enter** opens it in the active pane. Selecting a session already on screen focuses its pane.
 
+Each split pane uses the same tint for its sidebar row and message input box or terminal header. An outline marks the active row, and the input border brightens when you focus it. Colors stay with their panes when you switch sessions, move panes, or restart Agentaps.
+
+Open **••• → Pane color** to choose one of the 16 project colors or select **Automatic** to restore the pane’s original color. A single pane uses the theme’s usual colors unless you choose a custom color.
+
 | To | Gesture |
 | --- | --- |
 | Swap two panes | Hold **Alt** and left-drag from anywhere in one pane to the center of the other. |
