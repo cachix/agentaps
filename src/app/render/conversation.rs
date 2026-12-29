@@ -886,8 +886,8 @@ impl Workspace {
                         .id(("composer-image", index))
                         .axis(gpui_kit::Axis::Vertical)
                         .media(AttachmentMedia::new().src(self.images.path(image)))
-                        .on_remove(self.pane_listener(cx, move |this, _, _, cx| {
-                            this.remove_draft_image(agent_id, index, cx);
+                        .on_remove(self.pane_listener(cx, move |this, _, window, cx| {
+                            this.remove_draft_image(agent_id, index, window, cx);
                         }))
                 }))
                 .children(draft_files.iter().enumerate().map(|(index, file)| {
@@ -907,8 +907,8 @@ impl Workspace {
                         .content(
                             AttachmentContent::new().title(AttachmentTitle::new(file.name.clone())),
                         )
-                        .on_remove(self.pane_listener(cx, move |this, _, _, cx| {
-                            this.remove_draft_file(agent_id, index, cx);
+                        .on_remove(self.pane_listener(cx, move |this, _, window, cx| {
+                            this.remove_draft_file(agent_id, index, window, cx);
                         }))
                 }))
         });
@@ -945,8 +945,8 @@ impl Workspace {
                 style.border_color(palette.color(ACCENT))
             })
             .on_drop(
-                self.pane_listener(cx, |this, paths: &ExternalPaths, _, cx| {
-                    this.drop_paths(paths, cx);
+                self.pane_listener(cx, |this, paths: &ExternalPaths, window, cx| {
+                    this.drop_paths(paths, window, cx);
                 }),
             )
             .children(attachments.map(|attachments| div().px_2().pt_2().child(attachments)))
@@ -969,7 +969,7 @@ impl Workspace {
                                 Textarea::new(&self.conversation.composer)
                                     .appearance(false)
                                     .when(shell_mode, |textarea| textarea.pr(px(48.)))
-                                    .on_paste(move |item, _, cx| {
+                                    .on_paste(move |item, window, cx| {
                                         workspace
                                             .update(cx, |this, cx| {
                                                 if !this
@@ -977,7 +977,7 @@ impl Workspace {
                                                 {
                                                     return false;
                                                 }
-                                                this.paste_images(item, cx)
+                                                this.paste_images(item, window, cx)
                                             })
                                             .unwrap_or(false)
                                     }),

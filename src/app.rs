@@ -728,7 +728,7 @@ impl Workspace {
                         this.conversation.file_selection = 0;
                         this.conversation.file_dismissed = false;
                         this.update_file_query(cx);
-                        this.prepare_advance(Some(window), cx);
+                        this.prepare_advance(window, cx);
                         cx.notify();
                     }
                     InputEvent::PressEnter {
@@ -746,12 +746,8 @@ impl Workspace {
             let agent_id = self.projects[session.project_index].agents[session.agent_index]
                 .config
                 .id;
-            if let Some((id, _)) = self
-                .saved_pane_layout()
-                .root
-                .panes()
-                .into_iter()
-                .find(|(id, session)| *id != self.pane_id && *session == Some(agent_id))
+            if let Some(id) = self.saved_pane_layout().root.pane_for_session(agent_id)
+                && id != self.pane_id
             {
                 self.activate_pane(id, cx);
             }
@@ -1959,6 +1955,7 @@ impl Workspace {
             agent.elicitations.clear();
             self.pending_completions.remove(&agent_id);
             self.advance.forget(agent_id);
+            self.check_advance_wait(cx);
             self.deferred_connections.retain(|id| *id != agent_id);
             #[cfg(all(
                 feature = "rio-terminal",

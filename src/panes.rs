@@ -138,6 +138,16 @@ impl Default for Layout {
 }
 
 impl Node {
+    /// Includes the session a project picker will return to when dismissed.
+    pub(crate) fn pane_for_session(&self, session_id: u64) -> Option<u64> {
+        match self {
+            Self::Pane { id, session, .. } => (*session == Some(session_id)).then_some(*id),
+            Self::Split { first, second, .. } => first
+                .pane_for_session(session_id)
+                .or_else(|| second.pane_for_session(session_id)),
+        }
+    }
+
     pub(crate) fn panes(&self) -> Vec<(u64, Option<u64>)> {
         match self {
             Self::Pane { id, session, .. } => vec![(*id, *session)],

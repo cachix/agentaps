@@ -2,6 +2,12 @@
 //! remains available for follow-ups until the next draft starts.
 use super::*;
 
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Target {
+    Visible,
+    Background,
+}
+
 #[derive(Default)]
 pub(super) struct AutoAdvance {
     pub(super) enabled: bool,
@@ -113,28 +119,52 @@ impl Workspace {
             || self.diff.comments.contains_key(&id)
     }
 
+    // A picker reserves its previous session. Opening that session would
+    // dismiss the picker and cancel any clone it is running.
+    fn advance_target(&self, agent: &AgentView, cx: &App) -> Option<Target> {
+        let id = agent.config.id;
+        if agent.config.archived || agent.config.terminal || self.busy_editing(id, cx) {
+            return None;
+        }
+        let Some(pane) = self.pane_layout.root.pane_for_session(id) else {
+            return Some(Target::Background);
+        };
+        (pane != self.pane_id
+            && !self.advance.held.contains(&pane)
+            && self.pane_session(pane).is_some())
+        .then_some(Target::Visible)
+    }
+
+    fn has_pending_target(&self, cx: &App) -> bool {
+        self.projects.iter().flat_map(|p| &p.agents).any(|agent| {
+            agent.status != Status::Error
+                && (agent.active_work || !agent.config.pending_prompts.is_empty())
+                && self.advance_target(agent, cx).is_some()
+        })
+    }
+
+    pub(super) fn check_advance_wait(&mut self, cx: &App) {
+        if self.advance.waiting.is_some() && !self.has_pending_target(cx) {
+            self.advance.waiting = None;
+        }
+    }
+
     // Prefer a result already in view. Off screen, unblock questions and
     // permission requests first, then take completed turns in arrival order.
     fn next_ready(&self, background_only: bool, cx: &App) -> Option<u64> {
-        let panes = self.pane_layout.root.panes();
         self.projects
             .iter()
             .flat_map(|project| &project.agents)
-            .filter(|agent| agent.ready() && !self.busy_editing(agent.config.id, cx))
+            .filter(|agent| agent.ready())
             .filter_map(|agent| {
                 let id = agent.config.id;
-                let visible = panes.iter().find(|(_, session)| *session == Some(id));
-                if let Some((pane, _)) = visible
-                    && (background_only
-                        || *pane == self.pane_id
-                        || self.advance.held.contains(pane)
-                        || self.pane_session(*pane).is_none())
-                {
+                let target = self.advance_target(agent, cx)?;
+                if background_only && target == Target::Visible {
                     return None;
                 }
                 Some((
                     (
-                        visible.is_none(),
+                        target,
                         agent.pending_request_count() == 0,
                         self.advance.ready_since.get(&id),
                     ),
@@ -150,18 +180,10 @@ impl Workspace {
         let id = self.advance.destinations.get(&source).copied().flatten()?;
         let location = self.session_location(id)?;
         let agent = &self.projects[location.project_index].agents[location.agent_index];
-        if !agent.ready()
-            || self.busy_editing(id, cx)
-            || self
-                .session_pane(location)
-                .is_some_and(|pane| self.advance.held.contains(&pane))
-        {
-            return None;
-        }
-        Some(location)
+        (agent.ready() && self.advance_target(agent, cx).is_some()).then_some(location)
     }
 
-    pub(super) fn prepare_advance(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+    pub(super) fn prepare_advance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(source) = self.advance_source() else {
             return;
         };
@@ -169,9 +191,7 @@ impl Workspace {
             self.advance.destinations.remove(&source);
         } else if !self.advance.destinations.contains_key(&source) {
             self.advance.waiting = None;
-            if let Some(window) = window {
-                self.refill_released_pane(window, cx);
-            }
+            self.refill_released_pane(window, cx);
             let target = self.next_ready(false, cx);
             self.advance.destinations.insert(source, target);
         }
@@ -277,13 +297,11 @@ impl Workspace {
             self.show_session(next, window, cx);
         } else if self.advance_source() == Some(source)
             && self.next_ready(false, cx).is_none()
-            && self.projects.iter().flat_map(|p| &p.agents).any(|agent| {
-                agent.config.id != source
-                    && !agent.config.archived
-                    && !agent.config.terminal
-                    && (agent.active_work || !agent.config.pending_prompts.is_empty())
-            })
+            && self.has_pending_target(cx)
         {
+            // Mouse actions can leave focus in the sidebar. A subsequent
+            // focus change away from the composer still cancels the wait.
+            self.focus_session_input(window, cx);
             self.advance.waiting = Some(source);
         }
     }

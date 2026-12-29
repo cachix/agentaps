@@ -2504,30 +2504,13 @@ fn verify_repository_cloning(
     });
 }
 
-fn verify_auto_advance(
+fn setup_auto_advance(
     workspace: &Entity<Workspace>,
     path: &Path,
     cx: &mut gpui_kit::VisualTestContext,
 ) {
     use crate::panes::{Direction, Layout, Node};
-    use gpui_kit::test::TestWindowExt;
 
-    fn finish(
-        this: &mut Workspace,
-        index: usize,
-        window: &mut Window,
-        cx: &mut Context<Workspace>,
-    ) {
-        let id = this.projects[index].agents[0].config.id;
-        let before = this.attention(id);
-        this.projects[index].agents[0].handle_prompt_response(&json!({"stopReason":"end_turn"}));
-        this.notify_attention(id, before, window, cx);
-    }
-
-    let session = |project_index| SessionLocation {
-        project_index,
-        agent_index: 0,
-    };
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| {
             this.settings = None;
@@ -2537,6 +2520,7 @@ fn verify_auto_advance(
             this.sync_composer_send_key(cx);
             this.deferred_connections.clear();
             assert!(this.config().auto_advance);
+            this.advance = advance::AutoAdvance::new(this.advance.enabled);
             this.view = WorkspaceView::Empty;
             this.inactive_panes.clear();
             this.projects = (8901..=8904)
@@ -2586,6 +2570,148 @@ fn verify_auto_advance(
         })
     });
     cx.run_until_parked();
+}
+
+fn verify_auto_advance(
+    workspace: &Entity<Workspace>,
+    path: &Path,
+    cx: &mut gpui_kit::VisualTestContext,
+) {
+    use gpui_kit::test::TestWindowExt;
+
+    fn finish(
+        this: &mut Workspace,
+        index: usize,
+        window: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
+        let id = this.projects[index].agents[0].config.id;
+        let before = this.attention(id);
+        this.projects[index].agents[0].handle_prompt_response(&json!({"stopReason":"end_turn"}));
+        this.notify_attention(id, before, window, cx);
+    }
+
+    let session = |project_index| SessionLocation {
+        project_index,
+        agent_index: 0,
+    };
+
+    // A cached destination must not replace a picker opened in the other pane.
+    setup_auto_advance(workspace, path, cx);
+    cx.simulate_keystrokes("x");
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            assert_eq!(this.advance_destination(cx), Some(session(1)));
+            this.show_session(session(1), window, cx);
+            this.open_clone(window, cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| this.show_session(session(0), window, cx))
+    });
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    cx.update(|_, cx| {
+        workspace.update(cx, |this, cx| {
+            assert_eq!(this.view.displayed_session(), Some(session(0)));
+            assert_eq!(
+                this.projects[0].agents[0].config.pending_prompts,
+                [Prompt::from("x")]
+            );
+            assert!(matches!(
+                this.with_pane(3, cx, |this, _| this.view),
+                Some(WorkspaceView::NewSession {
+                    step: PickerStep::CloneRepository,
+                    ..
+                })
+            ));
+        })
+    });
+
+    // A held pane cannot start or prolong a wait. The last eligible
+    // background agent can also disappear without sending a result.
+    for background_busy in [false, true] {
+        setup_auto_advance(workspace, path, cx);
+        cx.update(|window, cx| {
+            workspace.update(cx, |this, cx| {
+                this.toggle_hold(cx);
+                let background = &mut this.projects[2].agents[0];
+                if background_busy {
+                    background.status = Status::Working;
+                    background.active_work = true;
+                } else {
+                    background.mark_viewed();
+                }
+                this.projects[3].agents[0].mark_viewed();
+                this.show_session(session(1), window, cx);
+                this.review_and_advance(window, cx);
+                if background_busy {
+                    assert_eq!(this.advance.waiting, Some(8902));
+                    this.set_archived(2, 0, true, window, cx);
+                }
+                assert_eq!(this.advance.waiting, None);
+                finish(this, 0, window, cx);
+                assert_eq!(this.view.displayed_session(), Some(session(1)));
+                assert_eq!(this.advance.waiting, None);
+            })
+        });
+    }
+
+    // A mouse review can start with keyboard focus outside the composer.
+    setup_auto_advance(workspace, path, cx);
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.projects[2].agents[0].mark_viewed();
+            this.projects[3].agents[0].mark_viewed();
+            this.show_session(session(1), window, cx);
+            this.search_sessions(&SearchSessions, window, cx);
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        assert!(!workspace.read(cx).composer_focused(window, cx));
+        window.click(("review-result", 8902u64), cx);
+    });
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            assert_eq!(this.advance.waiting, Some(8902));
+            finish(this, 0, window, cx);
+            assert_eq!(this.view.displayed_session(), Some(session(0)));
+            assert!(this.composer_focused(window, cx));
+            assert_eq!(this.advance.waiting, None);
+        })
+    });
+
+    // A file starts a draft just like the first keystroke.
+    setup_auto_advance(workspace, path, cx);
+    cx.simulate_keystrokes("a enter");
+    cx.run_until_parked();
+    let file = path.join("handoff.txt");
+    std::fs::write(&file, "Attached").unwrap();
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.drop_paths(
+                &gpui_kit::ExternalPaths([file].into_iter().collect()),
+                window,
+                cx,
+            );
+            assert_eq!(this.pane_session(2), Some(session(2)));
+            assert_eq!(this.advance_destination(cx), Some(session(2)));
+            assert_eq!(this.view.displayed_session(), Some(session(1)));
+            assert!(this.composer_focused(window, cx));
+            this.projects[1].agents[0].status = Status::Connecting;
+            this.send_prompt(window, cx);
+            let queued = &this.projects[1].agents[0].config.pending_prompts;
+            assert_eq!(queued[0].files[0].name, "handoff.txt");
+            assert_eq!(this.view.displayed_session(), Some(session(2)));
+            assert_eq!(this.pane_session(3), Some(session(1)));
+        })
+    });
+
+    setup_auto_advance(workspace, path, cx);
     cx.simulate_keystrokes("a enter");
     cx.run_until_parked();
     cx.update(|window, cx| {
@@ -2654,7 +2780,7 @@ fn verify_auto_advance(
             this.conversation
                 .composer
                 .update(cx, |input, cx| input.set_value("c", window, cx));
-            this.prepare_advance(Some(window), cx);
+            this.prepare_advance(window, cx);
             assert_eq!(this.advance_destination(cx), Some(session(3)));
             this.projects[3].agents[0].permissions.clear();
             this.projects[3].agents[0].status = Status::Working;
@@ -2675,7 +2801,7 @@ fn verify_auto_advance(
             this.conversation
                 .composer
                 .update(cx, |input, cx| input.set_value("d", window, cx));
-            this.prepare_advance(Some(window), cx);
+            this.prepare_advance(window, cx);
             this.send_prompt(window, cx);
             assert_eq!(this.view.displayed_session(), Some(session(1)));
         });
@@ -2893,6 +3019,7 @@ fn verify_split_panes(
             this.with_pane(1, cx, |this, cx| {
                 this.drop_paths(
                     &gpui_kit::ExternalPaths([first_file.clone()].into_iter().collect()),
+                    window,
                     cx,
                 );
                 this.sync_chat_rows(0, 0);

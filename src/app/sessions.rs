@@ -960,12 +960,13 @@ impl Workspace {
             }
         }
         if changed {
+            self.check_advance_wait(cx);
             self.persistence.dirty = true;
             cx.notify();
         }
         self.refresh_pending_sync_counts(cx);
         self.poll_mobile(cx);
-        self.poll_voice_recording(cx);
+        self.poll_voice_recording(window, cx);
         if let Some(error) = self.persistence.poll() {
             self.notice = Some(Notice::Error(format!("Could not save config: {error}")));
             cx.notify();
