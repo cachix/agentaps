@@ -72,7 +72,11 @@
             nativeCheckInputs = [
               pkgs.gitMinimal
               pkgs.writableTmpDirAsHomeHook
-            ];
+            ]
+            ++ lib.optional isLinux pkgs.dbus;
+            # GPUI only records the element bounds used by UI tests with debug assertions.
+            checkType = "debug";
+            env.CARGO_PROFILE_TEST_DEBUG = "0";
             doInstallCheck = true;
             nativeInstallCheckInputs = [ pkgs.versionCheckHook ];
 

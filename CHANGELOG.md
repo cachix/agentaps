@@ -32,6 +32,8 @@ Notable changes to Agentaps are recorded here.
 
 ### Fixed
 
+- Let Nix package builds run the desktop layout and Linux notification tests in the build sandbox.
+
 - Auto-advance leaves open project pickers alone, skips held panes when waiting, and keeps both panes in use when a reply starts with an attachment. Clicking **Reviewed** now focuses the next result even after a sidebar search.
 
 - Restore document focus before opening WebAuthn prompts so phone unlock works on iOS Safari and Brave.
