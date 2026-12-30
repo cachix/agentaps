@@ -66,6 +66,8 @@ cd agentaps
 devenv shell cargo run --release
 ```
 
+With Nix flakes enabled, run `nix run .` from the checkout to launch Agentaps or `nix build .` to build `./result/bin/agentaps`. Use `nix develop` for the Rust and WebAssembly development shell.
+
 See the [build guide](https://agentaps.dev/build-from-source/) for native dependencies, manual builds, terminal-free installs, and website builds.
 
 ## Documentation
