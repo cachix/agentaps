@@ -69,6 +69,7 @@ impl Workspace {
         }
         let diff_counts = self.pane_diff_counts(project_index);
         let diff_shown = self.diff.visible
+            && self.file_preview.is_none()
             && self
                 .pane_session(self.pane_layout.focused)
                 .is_some_and(|session| session.project_index == project_index);

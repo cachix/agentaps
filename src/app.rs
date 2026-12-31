@@ -45,6 +45,7 @@ mod agent;
 mod attachments;
 mod clone;
 mod diff_review;
+mod file_preview;
 mod panes;
 mod state;
 use state::*;
@@ -574,6 +575,7 @@ struct Workspace {
     sidebar_search_origin: Option<u64>,
     mobile_access: MobileState,
     diff: DiffState,
+    file_preview: Option<file_preview::FilePreview>,
     sync: SyncState,
     pull_requests: pull_requests::PullRequests,
     persistence: crate::persistence::Persistence,
@@ -815,6 +817,7 @@ impl Workspace {
                 .map(|session| session.project_index)
                 != project_index
         {
+            self.clear_clean_file();
             self.diff.request_id += 1;
             self.diff.loading = false;
             self.diff.counts = None;
@@ -874,6 +877,13 @@ impl Workspace {
             self.notice = Some(Notice::Info(
                 "Diff review for SSH projects is not available yet".into(),
             ));
+            cx.notify();
+            return;
+        }
+        if !self.can_replace_file(cx) {
+            return;
+        }
+        if self.file_preview.take().is_some() && self.diff.visible {
             cx.notify();
             return;
         }
@@ -1164,6 +1174,7 @@ impl Workspace {
                 qr: None,
                 last_snapshot: None,
             },
+            file_preview: None,
             diff: DiffState {
                 pane_counts: Default::default(),
                 visible: false,
@@ -1365,6 +1376,7 @@ impl Workspace {
                     if last_activity_poll.elapsed() >= Duration::from_secs(1) {
                         last_activity_poll = Instant::now();
                         this.poll_activity(window, cx);
+                        this.poll_open_file(window, cx);
                     }
                     this.poll_events(window, cx);
                     this.poll_sync_counts(cx);
@@ -2146,7 +2158,7 @@ impl Workspace {
         let Some(session) = self.view.displayed_session() else {
             return;
         };
-        if self.diff.visible {
+        if self.diff.visible && self.file_preview.is_none() {
             self.close_diff();
             cx.notify();
         } else {
@@ -2333,6 +2345,9 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.file_editor_focused(window, cx) {
+            return;
+        }
         self.activate_keyboard_pane(window, cx);
         if !self.shortcut_customized(Shortcut::Send)
             && self.send_key == SendKey::AltEnter
@@ -2618,6 +2633,9 @@ impl Workspace {
     }
 
     fn handle_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.file_editor_focused(window, cx) {
+            return;
+        }
         #[cfg(all(
             feature = "rio-terminal",
             any(target_os = "linux", target_os = "macos")
@@ -2802,7 +2820,6 @@ pub(crate) fn run(requests: Option<async_channel::Receiver<crate::desktop_contro
                 Some("Input"),
             )]);
             cx.bind_keys(key_bindings());
-            cx.on_action(|_: &Quit, cx| cx.quit());
             #[cfg(target_os = "macos")]
             {
                 use gpui_kit::component::input::{Copy, Cut, Paste, Redo, SelectAll, Undo};
@@ -2871,7 +2888,16 @@ pub(crate) fn run(requests: Option<async_channel::Receiver<crate::desktop_contro
                         cx.defer(|cx| cx.hide());
                         false
                     });
-                    cx.new(|cx| Workspace::new(window, cx))
+                    let workspace = cx.new(|cx| Workspace::new(window, cx));
+                    #[cfg(not(target_os = "macos"))]
+                    {
+                        let view = workspace.downgrade();
+                        window.on_window_should_close(cx, move |window, cx| {
+                            view.update(cx, |this, cx| this.should_close_window(window, cx))
+                                .unwrap_or(true)
+                        });
+                    }
+                    workspace
                 },
             )
             .expect("Could not open GPUI window");
@@ -2894,6 +2920,12 @@ pub(crate) fn run(requests: Option<async_channel::Receiver<crate::desktop_contro
                         .ok();
                 });
             }
+            on_workspace_action(
+                window_handle,
+                workspace.clone(),
+                Workspace::quit_with_file,
+                cx,
+            );
             on_workspace_action(window_handle, workspace.clone(), Workspace::quick_open, cx);
             on_workspace_action(window_handle, workspace.clone(), Workspace::new_session, cx);
             on_workspace_action(

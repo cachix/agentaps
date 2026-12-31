@@ -18,6 +18,19 @@ In the composer, **Enter** sends a prompt and **Ctrl+Enter** inserts a newline. 
 
 Use **Record** beside the attachment menu, then **Stop** and Send, to have an audio-capable agent transcribe and answer your spoken request. Recordings stop after two minutes. WAV, MP3, Ogg, FLAC, M4A, and WebM audio files can also be attached directly. Audio controls require the agent to advertise ACP audio support. When support is unavailable for Codex or Claude, hover Record for a link to the corresponding upstream pull request or issue.
 
+## Edit local files
+
+In a local desktop session, click a file path in your message or an agent reply to preview it beside the conversation. Relative paths such as `src/main.rs` and `@src/main.rs` start in the session’s project folder. Absolute paths and Markdown file links also work. Use `src/main.rs:42`, `src/main.rs:42:5` or `src/main.rs#L42` to jump to a location. The editor supports UTF-8 text files up to 4 MiB.
+
+Edit the file directly and select **Save** or press **Cmd/Ctrl+S** with the editor focused. Agentaps automatically reloads files that change on disk while you have no unsaved edits. Save or close an edited file before opening another file or the diff. **Close** asks before discarding unsaved changes and returns to the previous diff or the full conversation.
+
+When a file changes on disk while you are editing, select **Compare** to see the disk version on the left and your edits on the right.
+
+- To combine versions, check **Use disk for this change** below each change you want from disk, then select **Apply merge**. Unchecked changes keep your version. **Cancel** clears the choices and returns to your draft. You can undo an applied merge in one step.
+- To keep a whole version, leave all changes unchecked. Choose **Use disk** to load the entire disk version or **Keep edits** to keep your draft. **Edit** returns to your draft without resolving the conflict.
+
+Only **Save** writes to disk. If the file changes again before you save, Agentaps asks you to review the new version.
+
 ## Desktop panes
 
 Open the **•••** menu in any pane, or right-click its background. Choose **Split Right** or **Split Down**, then select a session or create one. You can split the new pane again. To open a sidebar session in a right-hand split, right-click it and choose **Open to the Side**. In session search, **Option/Alt+Enter** opens the highlighted session to the side. **Enter** opens it in the active pane. Selecting a session already on screen focuses its pane.

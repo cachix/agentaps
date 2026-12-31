@@ -12,6 +12,7 @@ pub(super) enum Shortcut {
     OpenSettings,
     ToggleSidebar,
     ToggleDiff,
+    SaveFile,
     SearchSessions,
     NextSession,
     PreviousSession,
@@ -41,7 +42,7 @@ pub(super) enum Shortcut {
 }
 
 impl Shortcut {
-    pub(super) const ALL: [Self; 37] = [
+    pub(super) const ALL: [Self; 38] = [
         Self::FocusPane(PaneSide::Left),
         Self::FocusPane(PaneSide::Down),
         Self::FocusPane(PaneSide::Up),
@@ -53,6 +54,7 @@ impl Shortcut {
         Self::OpenSettings,
         Self::ToggleSidebar,
         Self::ToggleDiff,
+        Self::SaveFile,
         Self::SearchSessions,
         Self::NextSession,
         Self::PreviousSession,
@@ -94,6 +96,7 @@ impl Shortcut {
             Self::OpenSettings => "open_settings",
             Self::ToggleSidebar => "toggle_sidebar",
             Self::ToggleDiff => "toggle_diff",
+            Self::SaveFile => "save_file",
             Self::SearchSessions => "search_sessions",
             Self::NextSession => "next_session",
             Self::PreviousSession => "previous_session",
@@ -132,6 +135,7 @@ impl Shortcut {
             Self::FocusPane(PaneSide::Right) => "Focus pane right",
             Self::QuickOpen => "New session in folder",
             Self::ToggleTerminal => "Show or hide the session terminal",
+            Self::SaveFile => "Save the focused file",
             Self::NewSession => "New session",
             Self::ArchiveSession => "Archive session",
             Self::OpenSettings => "Open settings",
@@ -182,7 +186,8 @@ impl Shortcut {
     fn global(self) -> bool {
         !matches!(
             self,
-            Self::Send
+            Self::SaveFile
+                | Self::Send
                 | Self::Newline
                 | Self::Previous
                 | Self::Next
@@ -263,6 +268,7 @@ impl Shortcut {
             Self::FocusPane(PaneSide::Up) => vec!["alt-up", "alt-k"],
             Self::FocusPane(PaneSide::Right) => vec!["alt-right", "alt-l"],
             Self::ToggleTerminal => vec!["ctrl-shift-t"],
+            Self::SaveFile => vec!["secondary-s"],
             Self::Send => vec![match send_key {
                 SendKey::Enter => "enter",
                 SendKey::ShiftEnter => "shift-enter",
@@ -508,12 +514,18 @@ impl Workspace {
                 continue;
             }
             if !self.shortcut_customized(shortcut)
-                && !matches!(shortcut, Shortcut::ToggleTerminal | Shortcut::FocusPane(_))
+                && !matches!(
+                    shortcut,
+                    Shortcut::ToggleTerminal | Shortcut::FocusPane(_) | Shortcut::SaveFile
+                )
             {
                 continue;
             }
             let applicable = shortcut.global()
                 || match shortcut {
+                    Shortcut::SaveFile => {
+                        self.settings.is_none() && self.file_editor_focused(window, cx)
+                    }
                     Shortcut::Send | Shortcut::Newline | Shortcut::Complete => composer,
                     Shortcut::Previous | Shortcut::Next => composer || sidebar || picker,
                     Shortcut::Confirm => sidebar || picker,
@@ -541,6 +553,7 @@ impl Workspace {
                 }
                 cx.stop_propagation();
                 match shortcut {
+                    Shortcut::SaveFile => self.save_file(window, cx),
                     Shortcut::ToggleTerminal => {
                         #[cfg(all(
                             feature = "rio-terminal",

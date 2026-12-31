@@ -1,3 +1,5 @@
+use super::Workspace;
+use crate::app::file_preview::FileTarget;
 use gpui_kit::component::{
     WindowExt as _,
     highlighter::LanguageRegistry,
@@ -12,13 +14,14 @@ use gpui_kit::{
     App, ClickEvent, MouseButton, SharedString, StatefulInteractiveElement, Window, div,
     prelude::*, px, rems,
 };
+use gpui_kit::{Context, ElementId, WeakEntity};
 use markdown::{ParseOptions, mdast::Node};
 use std::{cell::RefCell, collections::HashMap, sync::LazyLock};
 
 #[cfg(test)]
 use gpui_kit::base::TestSupportExt as _;
 
-pub(super) fn conversation_markdown() -> MarkdownExtensions {
+pub(super) fn conversation_markdown(preview: LinkPreview) -> MarkdownExtensions {
     static EXTENSIONS: LazyLock<MarkdownExtensions> = LazyLock::new(|| {
         // Keep the fence label and copied Markdown intact for common aliases.
         let registry = LanguageRegistry::singleton();
@@ -32,36 +35,75 @@ pub(super) fn conversation_markdown() -> MarkdownExtensions {
                 registry.register(alias, &grammar);
             }
         }
-        MarkdownExtensions::default()
-            .plugin(LinkPreview)
-            .plugin(crate::mermaid::Mermaid)
+        MarkdownExtensions::default().plugin(crate::mermaid::Mermaid)
     });
-    EXTENSIONS.clone()
+    EXTENSIONS.clone().plugin(preview)
 }
 
-pub(super) fn response_link_click(
-    url: &SharedString,
-    event: &ClickEvent,
-    window: &mut Window,
-    cx: &mut App,
-) {
-    match event {
-        ClickEvent::Mouse(click) if click.up.button == MouseButton::Right => {
-            cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(url.to_string()));
-            window.push_notification(Notification::success("Link copied"), cx);
-        }
-        ClickEvent::Mouse(click)
-            if matches!(click.up.button, MouseButton::Left | MouseButton::Middle) =>
-        {
-            cx.open_url(url);
-        }
-        ClickEvent::Keyboard(_) => cx.open_url(url),
-        ClickEvent::Touch(click) if !click.long_press => cx.open_url(url),
-        _ => {}
+impl Workspace {
+    pub(super) fn message_markdown(
+        &self,
+        id: impl Into<ElementId>,
+        source: SharedString,
+        agent_id: u64,
+        window: &mut Window,
+        cx: &Context<Self>,
+    ) -> TextView {
+        let id = id.into();
+        // Keep the derived Markdown only while this row is visible. A streaming
+        // reply invalidates just the part whose source changed.
+        let markdown = window.with_global_id(id.clone(), |id, window| {
+            window.with_element_state(id, |previous: Option<(SharedString, SharedString)>, _| {
+                let cached = previous
+                    .filter(|(original, _)| original == &source)
+                    .unwrap_or_else(|| {
+                        let linked = link_paths(&source)
+                            .map(SharedString::from)
+                            .unwrap_or_else(|| source.clone());
+                        (source, linked)
+                    });
+                (cached.1.clone(), cached)
+            })
+        });
+        let preview = LinkPreview(Some((cx.entity().downgrade(), self.pane_id, agent_id)));
+        TextView::markdown(id, markdown)
+            .markdown_extensions(conversation_markdown(preview.clone()))
+            .on_link_click(move |url, event, window, cx| preview.click(url, event, window, cx))
     }
 }
 
-struct LinkPreview;
+#[derive(Clone, Default)]
+pub(super) struct LinkPreview(Option<(WeakEntity<Workspace>, u64, u64)>);
+
+impl LinkPreview {
+    fn click(&self, url: &SharedString, event: &ClickEvent, window: &mut Window, cx: &mut App) {
+        match event {
+            ClickEvent::Mouse(click) if click.up.button == MouseButton::Right => {
+                cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(url.to_string()));
+                window.push_notification(Notification::success("Link copied"), cx);
+                return;
+            }
+            ClickEvent::Mouse(click)
+                if matches!(click.up.button, MouseButton::Left | MouseButton::Middle) => {}
+            ClickEvent::Keyboard(_) => {}
+            ClickEvent::Touch(click) if !click.long_press => {}
+            _ => return,
+        }
+        if let Some((workspace, pane, agent)) = &self.0
+            && let Some(target) = FileTarget::parse(url)
+        {
+            workspace
+                .update(cx, |this, cx| {
+                    if this.activate_session_pane(*pane, *agent, cx) {
+                        this.open_file(target, window, cx);
+                    }
+                })
+                .ok();
+        } else {
+            cx.open_url(url);
+        }
+    }
+}
 
 struct Link {
     destination: SharedString,
@@ -122,6 +164,7 @@ impl MarkdownPlugin for LinkPreview {
         _: &mut App,
     ) -> Option<InlineElement> {
         let link = node.data::<Link>()?;
+        let preview = self.clone();
         let destination = link.destination.clone();
         // Let long labels wrap inside the inline element.
         let max_width =
@@ -152,7 +195,9 @@ impl MarkdownPlugin for LinkPreview {
             .child(
                 TextView::markdown("link-label", link.markdown.clone())
                     .selectable(false)
-                    .on_link_click(response_link_click),
+                    .on_link_click(move |url, event, window, cx| {
+                        preview.click(url, event, window, cx)
+                    }),
             );
         #[cfg(test)]
         let trigger = trigger
@@ -160,6 +205,109 @@ impl MarkdownPlugin for LinkPreview {
             .aria_label(node.accessibility_name().to_owned());
         Some(InlineElement::new(trigger))
     }
+}
+
+// Wrap only prose and standalone inline code. Keeping the original label intact
+// preserves Markdown formatting and leaves links, images and fenced code alone.
+fn link_paths(source: &str) -> Option<String> {
+    if !may_contain_path(source) {
+        return None;
+    }
+    let mut options = ParseOptions::gfm();
+    options.constructs.math_text = true;
+    options.constructs.math_flow = true;
+    let root = markdown::to_mdast(source, &options).ok()?;
+    let mut linked = String::new();
+    let mut from = 0;
+    visit_paths(&root, source, &mut |range, path| {
+        linked.push_str(&source[from..range.start]);
+        linked.push('[');
+        linked.push_str(&source[range.clone()]);
+        linked.push_str("](<");
+        linked.push_str(&path.replace('\\', "\\\\").replace('&', "&amp;"));
+        linked.push_str(">)");
+        from = range.end;
+    });
+    if from == 0 {
+        return None;
+    }
+    linked.push_str(&source[from..]);
+    Some(linked)
+}
+
+fn visit_paths(node: &Node, source: &str, add: &mut impl FnMut(std::ops::Range<usize>, &str)) {
+    static TOKEN: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r#"[^\s`"'<>\[\](){},;|]+"#).unwrap());
+    match node {
+        Node::Text(_) => {
+            let Some(pos) = node.position() else { return };
+            let start = pos.start.offset;
+            for token in TOKEN.find_iter(&source[start..pos.end.offset]) {
+                let label = token.as_str().trim_end_matches(['.', ':', '!', '?']);
+                if let Some(path) = path_candidate(label, false) {
+                    let offset = start + token.start();
+                    add(offset..offset + label.len(), path);
+                }
+            }
+        }
+        Node::InlineCode(code) => {
+            if let Some(pos) = node.position()
+                && let Some(path) = path_candidate(&code.value, true)
+            {
+                add(pos.start.offset..pos.end.offset, path);
+            }
+        }
+        Node::Link(_) | Node::LinkReference(_) => {}
+        _ => {
+            if let Some(children) = node.children() {
+                for child in children {
+                    visit_paths(child, source, add);
+                }
+            }
+        }
+    }
+}
+
+fn may_contain_path(text: &str) -> bool {
+    static HINT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"[/\\@]|\.\w|\b(?:Makefile|Dockerfile|LICENSE|README)\b").unwrap()
+    });
+    HINT.is_match(text)
+}
+
+fn path_candidate(label: &str, inline: bool) -> Option<&str> {
+    let destination = label.strip_prefix('@').unwrap_or(label);
+    if !may_contain_path(label)
+        || destination.contains(['@', '<', '>', '\n', '\r', '=', '*', '|', '?', '`'])
+        || destination.starts_with('-')
+        || destination.ends_with(['/', '\\'])
+        || destination.split(['/', '\\']).next()?.contains(' ')
+    {
+        return None;
+    }
+    let path = FileTarget::parse(destination)?.path;
+    let name = path.rsplit(['/', '\\']).next()?;
+    // Require a recognizable filename for ambiguous tokens like "e.g",
+    // "self.field" or "and/or". Explicit paths can use any extension.
+    static FILENAME: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(concat!(
+            r"(?i)(?:^Makefile|^Dockerfile|^LICENSE|^README|^\.[\w.-]+|",
+            r"\.(?:rs|toml|lock|md|mdx|txt|rst|jsonc?|ya?ml|nix|sh|bash|zsh|fish|",
+            r"c|h|cc|cpp|hpp|cs|go|java|kt|swift|pyi?|rb|php|lua|sql|zig|exs?|",
+            r"[mc]?[jt]sx?|vue|svelte|html?|s?css|xml|svg|ini|cfg|conf|env|log|",
+            r"csv|tsv|diff|patch|proto|gradle|mod|sum|dart|scala|tf|cmake))$"
+        ))
+        .unwrap()
+    });
+    let nested = path.contains(['/', '\\']);
+    (label.starts_with('@')
+        || FILENAME.is_match(name)
+        || (nested
+            && (inline
+                || name.contains('.')
+                || path.starts_with(['.', '~'])
+                || path.matches(['/', '\\']).count() > 1)))
+        .then_some(destination)
 }
 
 fn link_destination(source: &str, identifier: &str) -> Option<SharedString> {
@@ -211,6 +359,28 @@ mod tests {
     };
     use std::time::Duration;
 
+    #[test]
+    fn paths_in_prose_mentions_and_inline_code_keep_their_labels() {
+        let source =
+            "Read @src/app.rs, (Cargo.toml) and `docs/my file.md#L7`. See /tmp/out.txt:12:3.";
+        let linked = link_paths(source).unwrap();
+        assert_eq!(
+            linked,
+            "Read [@src/app.rs](<src/app.rs>), ([Cargo.toml](<Cargo.toml>)) and [`docs/my file.md#L7`](<docs/my file.md#L7>). See [/tmp/out.txt:12:3](</tmp/out.txt:12:3>)."
+        );
+        assert_eq!(link_paths(&linked), None);
+    }
+
+    #[test]
+    fn paths_leave_code_blocks_existing_links_and_urls_untouched() {
+        let source = "[src/a.rs](src/b.rs) [README.md][readme] ![logo.png](image.png)\n\n[readme]: README.md\n\nhttps://example.org/a.rs and me@example.org and `cat src/a.rs`\n\n```rust\n// src/a.rs\n```";
+        assert_eq!(link_paths(source), None);
+        assert_eq!(
+            link_paths("Use e.g. `self.value`, `1.2.3` and/or `foo.bar()`."),
+            None
+        );
+    }
+
     const SKILL: &str = "agentaps://skills/agentaps/SKILL.md";
 
     struct Conversation(String);
@@ -219,7 +389,7 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             div().p_3().child(
                 TextView::markdown("message", self.0.clone())
-                    .markdown_extensions(conversation_markdown()),
+                    .markdown_extensions(conversation_markdown(LinkPreview::default())),
             )
         }
     }

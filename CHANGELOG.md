@@ -6,6 +6,8 @@ Notable changes to Agentaps are recorded here.
 
 ### Added
 
+- Open, edit, and save local files from paths in user and agent messages. Jump to referenced lines, reload clean files automatically, and merge individual changes from disk alongside your draft.
+
 - Build and run Agentaps with `nix build` and `nix run`, or enter the development shell with `nix develop`.
 
 - **Auto-advance** is on by default. After you send a reply or mark a turn reviewed, Agentaps focuses the next ready session. Turn it off in **Settings > Behavior** or the pane menu.

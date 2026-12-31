@@ -211,14 +211,20 @@ fn scan<T>(
 }
 
 fn text_hunks(before: &str, after: &str) -> Vec<Hunk> {
+    text_diff(before, after).0
+}
+
+/// Return display hunks and the exact changed line ranges. Several independent
+/// changes can share a display hunk when their context overlaps.
+pub(crate) fn text_diff(before: &str, after: &str) -> (Vec<Hunk>, Vec<gix_imara_diff::Hunk>) {
     let old_lines: Vec<&str> = before.lines().collect();
     let new_lines: Vec<&str> = after.lines().collect();
     let input = InternedInput::new(before, after);
     let mut diff = Diff::compute(Algorithm::Histogram, &input);
     diff.postprocess_lines(&input);
     let changes: Vec<_> = diff.hunks().collect();
-    let mut grouped: Vec<(usize, usize, usize, usize, Vec<gix_imara_diff::Hunk>)> = Vec::new();
-    for change in changes {
+    let mut grouped: Vec<(usize, usize, usize, usize, Vec<&gix_imara_diff::Hunk>)> = Vec::new();
+    for change in &changes {
         let old_start = (change.before.start as usize).saturating_sub(CONTEXT_LINES);
         let new_start = (change.after.start as usize).saturating_sub(CONTEXT_LINES);
         let old_end = (change.before.end as usize + CONTEXT_LINES).min(old_lines.len());
@@ -234,7 +240,7 @@ fn text_hunks(before: &str, after: &str) -> Vec<Hunk> {
             grouped.push((old_start, old_end, new_start, new_end, vec![change]));
         }
     }
-    grouped
+    let hunks = grouped
         .into_iter()
         .map(|(old_start, old_end, new_start, new_end, changes)| {
             let mut lines = Vec::new();
@@ -288,7 +294,8 @@ fn text_hunks(before: &str, after: &str) -> Vec<Hunk> {
                 lines,
             }
         })
-        .collect()
+        .collect();
+    (hunks, changes)
 }
 
 fn context(old: usize, new: usize, text: &str) -> Line {
