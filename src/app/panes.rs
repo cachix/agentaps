@@ -109,6 +109,7 @@ impl Workspace {
                 .displayed_session()
                 .map(|session| session.project_index);
             if previous_project != project {
+                self.clear_clean_file();
                 self.diff.request_id += 1;
                 self.diff.loading = false;
                 self.diff.counts = None;

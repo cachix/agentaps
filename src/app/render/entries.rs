@@ -1,4 +1,3 @@
-use super::links::{conversation_markdown, response_link_click};
 use super::*;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -280,7 +279,7 @@ impl Workspace {
                 self.render_tool_group(agent, start, end, chat_text_style(cx), window, cx)
             }
             ChatRowKind::Thoughts { start, end, count } => {
-                self.render_thought_group(agent, start..end, count, cx)
+                self.render_thought_group(agent, start..end, count, window, cx)
             }
             ChatRowKind::Message { index, part } => {
                 let reply = self.conversation.replies.get(&index);
@@ -407,6 +406,7 @@ impl Workspace {
         agent: &AgentView,
         thoughts: Range<usize>,
         count: usize,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Div {
         let palette = theme::palette(cx);
@@ -472,14 +472,15 @@ impl Workspace {
                                 ))
                                 .when(!entry.text.is_empty(), |details| {
                                     details.child(
-                                        TextView::markdown(
+                                        self.message_markdown(
                                             (text_id.clone(), index.to_string()),
-                                            entry.text.clone(),
+                                            entry.text.clone().into(),
+                                            agent.config.id,
+                                            window,
+                                            cx,
                                         )
                                         .style(text_style.clone())
                                         .selectable(true)
-                                        .markdown_extensions(conversation_markdown())
-                                        .on_link_click(response_link_click)
                                         .text_sm()
                                         .text_color(palette.color(TEXT)),
                                     )
@@ -533,15 +534,20 @@ impl Workspace {
         if continues {
             style.code_block = style.code_block.pb_0().border_b_0().rounded_b_none();
         }
-        let content = TextView::markdown((text_id, format!("{index}-{part}")), display_text)
+        let content = self
+            .message_markdown(
+                (text_id, format!("{index}-{part}")),
+                display_text,
+                agent.config.id,
+                window,
+                cx,
+            )
             .style(style)
             // Keep the language for the parser and show its label only once.
             .when(continuation, |view| {
                 view.code_block_actions(|_, _, _| div())
             })
             .selectable(true)
-            .markdown_extensions(conversation_markdown())
-            .on_link_click(response_link_click)
             .text_sm()
             .text_color(palette.color(TEXT));
         let images = if part == 0 {
@@ -1028,7 +1034,7 @@ mod tests {
 
         cx.update(|cx| {
             gpui_kit::init(cx);
-            let _extensions = conversation_markdown();
+            let _extensions = links::conversation_markdown(Default::default());
             let code = r#"echo "hello""#;
             let mut parser = SyntaxHighlighter::new("shell");
             parser.update(None, &Rope::from_str(code), None);

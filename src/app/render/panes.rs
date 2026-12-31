@@ -432,7 +432,8 @@ impl Workspace {
         } else {
             f32::from(viewport.height)
         };
-        let available_width = available_width * if self.diff.visible { 0.5 } else { 1. };
+        let show_panel = self.diff.visible || self.file_preview.is_some();
+        let available_width = available_width * if show_panel { 0.5 } else { 1. };
         let width = available_width.max(minimum.0);
         let height = available_height.max(minimum.1);
         let area_bounds = self.pane_area_bounds.clone();
@@ -524,10 +525,13 @@ impl Workspace {
                     .overflow_scroll()
                     .child(tree),
             );
-        if self.diff.visible {
+        let panel = div().flex_1().min_w(px(0.)).h_full().flex().flex_col();
+        if let Some(preview) = &self.file_preview {
+            content = content.child(self.render_file_preview(preview, panel, cx));
+        } else if self.diff.visible {
             let diff = if let Some(session) = self.view.displayed_session() {
                 if self.projects[session.project_index].ssh_host.is_none() {
-                    self.render_diff(div().flex_1().min_w(px(0.)).h_full().flex().flex_col(), cx)
+                    self.render_diff(panel, cx)
                 } else {
                     div()
                         .flex_1()

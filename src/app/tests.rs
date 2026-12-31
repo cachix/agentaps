@@ -813,6 +813,238 @@ fn verify_activity_tracking(workspace: &Entity<Workspace>, cx: &mut gpui_kit::Vi
     assert!(active(cx));
 }
 
+fn verify_file_preview(
+    workspace: &Entity<Workspace>,
+    path: &Path,
+    cx: &mut gpui_kit::VisualTestContext,
+) {
+    use gpui_kit::test::TestWindowExt as _;
+
+    let root = path.join("review");
+    std::fs::create_dir_all(root.join("src")).unwrap();
+    let contents = (1..=150)
+        .map(|row| format!("line {row}\n"))
+        .collect::<String>();
+    std::fs::write(root.join("src/settings.rs"), contents).unwrap();
+    cx.update(|_, cx| {
+        workspace.update(cx, |this, cx| {
+            let agent = &mut this.projects[0].agents[0];
+            agent.log(Role::User, "Check @src/settings.rs:2");
+            agent.log(
+                Role::Agent,
+                "See [the first line](src/settings.rs#L1) and `src/settings.rs:142`.",
+            );
+            cx.notify();
+        });
+    });
+    for (label, line) in [
+        ("@src/settings.rs:2", 2),
+        ("the first line", 1),
+        ("src/settings.rs:142", 142),
+    ] {
+        let point = cx.update(|window, cx| {
+            window.render_frame(cx);
+            gpui_kit::base::test_support::snapshots(window)
+                .iter()
+                .find(|element| element.label() == Some(label) && element.visible())
+                .unwrap_or_else(|| panic!("missing file link {label}"))
+                .bounds()
+                .center()
+        });
+        cx.simulate_click(point, Default::default());
+        cx.run_until_parked();
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            let preview = workspace.read(cx).file_preview.as_ref().expect("preview");
+            let editor = preview.editor().expect("loaded");
+            assert_eq!(
+                editor.read(cx).selected_value().as_ref(),
+                format!("line {line}")
+            );
+            let visible = editor.read(cx).visible_row_range().unwrap();
+            assert!(
+                visible.contains(&(line - 1)),
+                "line {line} outside {visible:?}"
+            );
+        });
+    }
+    let file = root.join("src/settings.rs");
+    let editor = cx.update(|window, cx| {
+        let editor = workspace
+            .read(cx)
+            .file_preview
+            .as_ref()
+            .unwrap()
+            .editor()
+            .unwrap()
+            .clone();
+        editor.update(cx, |input, cx| input.focus(window, cx));
+        editor
+    });
+    cx.simulate_input("edited");
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-s"
+    } else {
+        "ctrl-s"
+    });
+    cx.run_until_parked();
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(saved.lines().nth(141), Some("edited"));
+    cx.simulate_input(" again");
+    cx.update(|window, cx| {
+        window.click("save-file", cx);
+    });
+    cx.run_until_parked();
+    let saved = std::fs::read_to_string(&file).unwrap();
+    assert_eq!(saved.lines().nth(141), Some("edited again"));
+    let poll = |cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|window, cx| {
+            workspace.update(cx, |this, cx| this.poll_open_file(window, cx));
+        });
+        cx.run_until_parked();
+    };
+    let click = |id: &'static str, cx: &mut gpui_kit::VisualTestContext| {
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.click(id, cx);
+        });
+        cx.run_until_parked();
+    };
+    // A clean reload keeps the cursor on the same line.
+    let external = saved.replace("line 4\n", "updated by agent\n");
+    std::fs::write(&file, &external).unwrap();
+    poll(cx);
+    cx.update(|window, cx| {
+        assert_eq!(editor.read(cx).value().as_ref(), external);
+        editor.update(cx, |input, cx| input.focus(window, cx));
+    });
+    cx.simulate_input(" draft");
+    // A temporary deletion must not clear the editor or stop future checks.
+    std::fs::remove_file(&file).unwrap();
+    poll(cx);
+    cx.update(|_, cx| assert!(editor.read(cx).value().contains("edited again draft")));
+    let disk = external.replace("edited again", "new on disk");
+    std::fs::write(&file, &disk).unwrap();
+    poll(cx);
+    click("compare-file", cx);
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        window.render_frame(cx);
+        let snapshots = gpui_kit::base::test_support::snapshots(window);
+        let line = |text: &str| {
+            snapshots
+                .iter()
+                .find(|element| element.label() == Some(text) && element.visible())
+                .unwrap_or_else(|| panic!("missing comparison line {text}"))
+                .bounds()
+        };
+        let left = line("new on disk");
+        let right = line("edited again draft");
+        assert_eq!(left.top(), right.top());
+        assert!(left.left() < right.left());
+    });
+    click("use-disk", cx);
+    cx.update(|_, cx| assert_eq!(editor.read(cx).value().as_ref(), disk));
+    std::fs::write(&file, &external).unwrap();
+    poll(cx);
+    cx.update(|window, cx| editor.update(cx, |input, cx| input.focus(window, cx)));
+    cx.simulate_keystrokes("end");
+    cx.simulate_input(" locally");
+    std::fs::write(&file, &disk).unwrap();
+    poll(cx);
+    click("compare-file", cx);
+    // A second replacement invalidates the displayed comparison.
+    std::fs::write(&file, "another update").unwrap();
+    poll(cx);
+    click("compare-file", cx);
+    click("keep-edits", cx);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "another update");
+    // A new change after review must still prevent the write.
+    std::fs::write(&file, "agent edit").unwrap();
+    click("save-file", cx);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), "agent edit");
+    click("compare-file", cx);
+    click("keep-edits", cx);
+    click("save-file", cx);
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        external.replace("edited again", "edited again locally")
+    );
+    cx.update(|window, cx| editor.update(cx, |input, cx| input.focus(window, cx)));
+    cx.simulate_input(" unsaved");
+    // Two changes share the same displayed context. Select just the agent's
+    // change and leave our unsaved line intact.
+    let remote = std::fs::read_to_string(&file)
+        .unwrap()
+        .replace("line 140\n", "agent line\n");
+    let draft = cx.update(|_, cx| editor.read(cx).value().to_string());
+    let merged = draft.replace("line 140\n", "agent line\n");
+    std::fs::write(&file, &remote).unwrap();
+    poll(cx);
+    let select_first = |cx: &mut gpui_kit::VisualTestContext| {
+        click("compare-file", cx);
+        cx.update(|window, cx| {
+            window.render_frame(cx);
+            window.render_frame(cx);
+            window.click(("merge-change", 0usize), cx);
+        });
+        cx.run_until_parked();
+    };
+    select_first(cx);
+    click("compare-file", cx); // Cancel
+    cx.update(|_, cx| assert_eq!(editor.read(cx).value().as_ref(), draft));
+    select_first(cx);
+    click("apply-merge", cx);
+    cx.update(|_, cx| assert_eq!(editor.read(cx).value().as_ref(), merged));
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), remote);
+    let (undo, redo) = if cfg!(target_os = "macos") {
+        ("cmd-z", "cmd-shift-z")
+    } else {
+        ("ctrl-z", "ctrl-y")
+    };
+    cx.simulate_keystrokes(undo);
+    cx.update(|_, cx| assert_eq!(editor.read(cx).value().as_ref(), draft));
+    cx.simulate_keystrokes(redo);
+    click("save-file", cx);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), merged);
+    cx.update(|window, cx| editor.update(cx, |input, cx| input.focus(window, cx)));
+    cx.simulate_input("more");
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            this.open_diff(0, cx);
+            this.open_file(
+                file_preview::FileTarget::parse("other.rs").unwrap(),
+                window,
+                cx,
+            );
+            this.clear_clean_file();
+            assert_eq!(this.file_preview.as_ref().unwrap().editor(), Some(&editor));
+            this.notice = None;
+        });
+        window.click("close-file-preview", cx);
+    });
+    assert!(cx.has_pending_prompt());
+    cx.simulate_prompt_answer("Cancel");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        assert!(editor.read(cx).value().contains("edited again locally"));
+        window.click("close-file-preview", cx);
+    });
+    cx.simulate_prompt_answer("Discard");
+    cx.run_until_parked();
+    cx.update(|window, cx| {
+        window.render_frame(cx);
+        let this = workspace.read(cx);
+        assert!(this.file_preview.is_none());
+        assert!(window.find("diff-body").visible());
+        assert_eq!(
+            this.diff.comments[&901][0].input.read(cx).value().as_ref(),
+            "Restore the previous default."
+        );
+    });
+}
+
 fn verify_diff_review(
     workspace: &Entity<Workspace>,
     path: &Path,
@@ -941,6 +1173,7 @@ fn verify_diff_review(
         window.click(("input", input), cx);
     });
     cx.simulate_input("Restore the previous default.");
+    verify_file_preview(workspace, path, cx);
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| {
             this.set_diff_presentation(DiffPresentation::Unified, cx);
