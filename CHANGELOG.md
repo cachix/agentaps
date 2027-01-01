@@ -6,7 +6,7 @@ Notable changes to Agentaps are recorded here.
 
 ### Added
 
-- See each agent's remaining account quota beside its desktop input bar when its adapter reports it. Hover for usage windows and reset times.
+- See each agent's remaining account quota before its name in the desktop conversation header when its adapter reports it. Hover for usage windows and reset times.
 
 - Open, edit, and save local files from paths in user and agent messages. Jump to referenced lines, reload clean files automatically, and merge individual changes from disk alongside your draft.
 

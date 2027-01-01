@@ -119,7 +119,7 @@ fn status_dot(color: u32, palette: theme::Palette) -> Div {
     div().size(px(7.)).rounded_full().bg(palette.color(color))
 }
 
-fn status_badge(agent: &AgentView, palette: theme::Palette) -> impl IntoElement {
+fn status_badge_details(agent: &AgentView) -> (u32, String) {
     let pending = agent.pending_request_count();
     let color = if pending > 0 {
         STATUS_QUESTION
@@ -135,6 +135,11 @@ fn status_badge(agent: &AgentView, palette: theme::Palette) -> impl IntoElement 
     } else {
         agent.status.label().to_owned()
     };
+    (color, label)
+}
+
+fn status_badge(agent: &AgentView, palette: theme::Palette) -> gpui_kit::Stateful<Div> {
+    let (color, label) = status_badge_details(agent);
     div()
         .id(("status", agent.config.id))
         .flex()

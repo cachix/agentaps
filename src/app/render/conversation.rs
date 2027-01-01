@@ -176,7 +176,9 @@ impl Workspace {
             .min_w(px(0.))
             .items_center()
             .gap_2()
-            .child(status_badge(agent, palette))
+            .child(
+                Self::render_quota(agent, palette).unwrap_or_else(|| status_badge(agent, palette)),
+            )
             .child(agent_selector)
             .child({
                 let agent_id = agent.config.id;
@@ -1096,7 +1098,6 @@ impl Workspace {
                                 compact_footer,
                                 cx,
                             ))
-                            .children(Self::render_quota(agent, compact_footer))
                             .children(terminal_control),
                     ),
             ),
@@ -1467,7 +1468,7 @@ impl Workspace {
         )
     }
 
-    fn render_quota(agent: &AgentView, compact: bool) -> Option<gpui_kit::Stateful<Div>> {
+    fn render_quota(agent: &AgentView, palette: theme::Palette) -> Option<gpui_kit::Stateful<Div>> {
         let pools = &agent.quota.as_ref()?.pools;
         let remaining = pools.iter().find_map(|pool| {
             pool.meters
@@ -1482,7 +1483,13 @@ impl Workspace {
                 format!("{:.0}% left", remaining.floor())
             }
         };
-        let mut details = format!("{} account quota", agent.name);
+        let (status_color, status_label) = status_badge_details(agent);
+        let gauge_color = if agent.has_sidebar_status() {
+            status_color
+        } else {
+            MUTED
+        };
+        let mut details = format!("{} account quota · {status_label}", agent.name);
         for pool in pools {
             let pool_label = pool.label.as_deref().unwrap_or(&pool.pool_id);
             for meter in &pool.meters {
@@ -1500,12 +1507,6 @@ impl Workspace {
                 }
             }
         }
-        let remaining = percent_left(remaining);
-        let label = if compact {
-            remaining
-        } else {
-            format!("Quota {remaining}")
-        };
         Some(
             div()
                 .id(("account-quota", agent.config.id))
@@ -1514,9 +1515,15 @@ impl Workspace {
                 .items_center()
                 .gap_1()
                 .px_1()
+                .text_xs()
+                .text_color(palette.color(MUTED))
                 .whitespace_nowrap()
-                .child(Icon::new(gpui_kit::assets::IconName::Gauge).size(px(14.)))
-                .child(label)
+                .child(
+                    Icon::new(gpui_kit::assets::IconName::Gauge)
+                        .size(px(14.))
+                        .text_color(palette.color(gauge_color)),
+                )
+                .child(percent_left(remaining))
                 .tooltip(move |window, cx| Tooltip::new(details.clone()).build(window, cx)),
         )
     }
