@@ -1111,6 +1111,66 @@ fn next_request(rx: &mpsc::Receiver<Event>) -> Value {
 
 #[cfg(unix)]
 #[test]
+fn account_quota_is_negotiated_and_uses_full_connection_snapshots() {
+    let path = Path::new("/");
+    for (version, capabilities_key) in [
+        (ProtocolVersion::V1, "agentCapabilities"),
+        (ProtocolVersion::V2, "capabilities"),
+    ] {
+        let mut agent = agent(version);
+        let incoming = echo_requests(&mut agent);
+        let mut initialize = json!({"protocolVersion": version, "info": {
+            "name": "fixture", "version": "0.0.0"
+        }});
+        initialize[capabilities_key] = json!({"session":{}, "quota":{}});
+        agent.handle_message(path, &json!({"id":1, "result":initialize}));
+        let request = next_request(&incoming);
+        assert_eq!(request["method"], "quota/status");
+        assert_eq!(request["params"], json!({}));
+        assert_eq!(next_request(&incoming)["method"], "session/new");
+
+        let mut snapshot = json!({"pools":[{"poolId":"plan","meters":[{
+            "meterId":"short", "usedPercent":42.5, "resetsAt":"2026-10-06T18:00:00Z"
+        }]}]});
+        agent.status = Status::Working;
+        agent.active_work = true;
+        if version == ProtocolVersion::V1 {
+            agent.handle_message(path, &json!({"id":request["id"], "result":snapshot}));
+            let meter = &agent.quota.as_ref().unwrap().pools[0].meters[0];
+            assert_eq!(meter.remaining_percent(), Some(57.5));
+            assert_eq!(meter.resets_at.as_deref(), Some("2026-10-06T18:00:00Z"));
+        } else {
+            agent.handle_message(
+                path,
+                &json!({"id":request["id"], "error":{"code":-32000,"message":"Sign in required"}}),
+            );
+            assert!(agent.quota.as_ref().unwrap().pools.is_empty());
+        }
+        assert_eq!(agent.status, Status::Working);
+        assert!(agent.active_work);
+
+        snapshot["pools"][0]["meters"][0]["usedPercent"] = json!(90);
+        agent.handle_message(
+            path,
+            &json!({"method":"quota/status_update", "params":snapshot}),
+        );
+        assert_eq!(
+            agent.quota.as_ref().unwrap().pools[0].meters[0].remaining_percent(),
+            Some(10.)
+        );
+
+        agent.handle_message(
+            path,
+            &json!({"method":"quota/status_update", "params":{"pools":[]}}),
+        );
+        assert!(agent.quota.as_ref().unwrap().pools.is_empty());
+        agent.disconnected("Fixture stopped".into());
+        assert!(agent.quota.is_none());
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn local_session_skill_is_supplied_during_setup_when_supported() {
     for version in [ProtocolVersion::V1, ProtocolVersion::V2] {
         for supported in [false, true] {

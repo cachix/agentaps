@@ -6,6 +6,8 @@ Notable changes to Agentaps are recorded here.
 
 ### Added
 
+- See each agent's remaining account quota in the desktop harness dropdown when its adapter reports it. Open the menu for usage windows and reset times.
+
 - Open, edit, and save local files from paths in user and agent messages. Jump to referenced lines, reload clean files automatically, and merge individual changes from disk alongside your draft.
 
 - Build and run Agentaps with `nix build` and `nix run`, or enter the development shell with `nix develop`.

@@ -383,6 +383,7 @@ impl Workspace {
         }
         agent.status = Status::Connecting;
         agent.protocol = None;
+        agent.quota = None;
         match Connection::spawn(
             agent.config.id,
             &agent.config.command,

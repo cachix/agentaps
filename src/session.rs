@@ -6,6 +6,7 @@ use crate::config::{
 };
 use crate::images::ImageStore;
 use agent_client_protocol_schema::{ProtocolVersion, v2};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     path::Path,
@@ -26,9 +27,12 @@ pub(crate) use prompt::prompt_for_agent;
 pub(crate) use prompt::{file_context_preview, shell_command, shell_command_in_message};
 pub(crate) use protocol::initialize_params;
 use protocol::{
-    ImageData, SessionUpdate, accepts_audio, accepts_embedded_context, accepts_images,
-    accepts_system_prompt, decode_update, parse_available_commands,
+    ImageData, QuotaSnapshot, SessionUpdate, accepts_audio, accepts_embedded_context,
+    accepts_images, accepts_system_prompt, decode_update, parse_available_commands, supports_quota,
 };
+
+// A connection-scoped request, outside the numeric IDs used for session work.
+const QUOTA_STATUS_REQUEST_ID: &str = "quota-status";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Status {
@@ -145,6 +149,7 @@ pub(crate) struct SessionController {
     reset_settings: Vec<(ConfigOptionKind, String)>,
     resetting_context: bool,
     pub(crate) context: Option<(u64, u64)>,
+    pub(crate) quota: Option<QuotaSnapshot>,
     pub(crate) status: Status,
     pub(crate) protocol: Option<ProtocolVersion>,
     pub(crate) accepts_images: bool,
@@ -319,6 +324,7 @@ impl SessionController {
         self.config.session_has_activity |= self.active_work || self.config.was_working;
         self.config.archived = true;
         self.connection = None;
+        self.quota = None;
         self.login = None;
         self.oauth_retry = None;
         self.recovery_due = None;
@@ -625,6 +631,7 @@ impl SessionController {
             reset_settings: Vec::new(),
             resetting_context: false,
             context,
+            quota: None,
             status,
             protocol: None,
             accepts_images: false,
@@ -1247,6 +1254,21 @@ impl SessionController {
 
     pub(crate) fn handle_message(&mut self, path: &Path, value: &Value) -> Option<UiRequest> {
         let agent = self;
+        let quota = if value["method"] == "quota/status_update" && value.get("id").is_none() {
+            Some(&value["params"])
+        } else if value["id"] == QUOTA_STATUS_REQUEST_ID && value.get("method").is_none() {
+            Some(&value["result"])
+        } else {
+            None
+        };
+        if let Some(quota) = quota {
+            if agent.quota.is_some()
+                && let Ok(snapshot) = QuotaSnapshot::deserialize(quota)
+            {
+                agent.quota = Some(snapshot);
+            }
+            return None;
+        }
         if let Some(method) = value.get("method").and_then(Value::as_str) {
             match method {
                 "session/update" => agent.handle_update(value),
@@ -1440,6 +1462,13 @@ impl SessionController {
                 };
                 if let Some(protocol) = protocol {
                     agent.protocol = Some(protocol);
+                    if supports_quota(protocol, &value["result"]) {
+                        agent.quota = Some(QuotaSnapshot { pools: Vec::new() });
+                        let _ = agent.send(json!({
+                            "jsonrpc":"2.0","id":QUOTA_STATUS_REQUEST_ID,
+                            "method":"quota/status","params":{}
+                        }));
+                    }
                     agent.accepts_images = accepts_images(protocol, &value["result"]);
                     agent.accepts_audio = accepts_audio(protocol, &value["result"]);
                     agent.accepts_embedded_context =
@@ -1591,6 +1620,7 @@ impl SessionController {
     }
 
     pub(crate) fn disconnected(&mut self, reason: String) {
+        self.quota = None;
         self.oauth_retry = None;
         self.awaiting_response = false;
         self.clear_pending_settings();

@@ -78,6 +78,7 @@ impl Workspace {
         let available_agents = self.picker.available_agents.clone();
         let current_command = agent.config.command.clone();
         let current_name = agent.name.clone();
+        let quota = Self::account_quota_labels(agent);
         let pane_id = self.pane_id;
         let agent_id = agent.config.id;
         let view = cx.entity().clone();
@@ -90,11 +91,27 @@ impl Workspace {
                         .map_or_else(|| Icon::new(IconName::Bot), agent_icon),
                 )
                 .label(agent.name.clone())
+                .when_some(quota.as_ref(), |button, (remaining, _)| {
+                    button
+                        .accessibility_label(format!("{current_name}, account quota {remaining}"))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.color(MUTED))
+                                .child(remaining.clone()),
+                        )
+                })
                 .dropdown_caret(true)
                 .dropdown_menu(move |mut menu, _, _| {
-                    menu = menu
-                        .check_side(gpui_kit::component::Side::Right)
-                        .item(PopupMenuItem::label("Start a new session with"));
+                    menu = menu.check_side(gpui_kit::component::Side::Right);
+                    if let Some((_, windows)) = &quota {
+                        menu = menu.item(PopupMenuItem::label("Account quota"));
+                        for window in windows {
+                            menu = menu.item(PopupMenuItem::label(window.clone()));
+                        }
+                        menu = menu.item(PopupMenuItem::separator());
+                    }
+                    menu = menu.item(PopupMenuItem::label("Start a new session with"));
                     if !available_agents
                         .iter()
                         .any(|choice| choice.command == current_command)
@@ -1464,6 +1481,41 @@ impl Workspace {
                     });
                 }),
         )
+    }
+
+    fn account_quota_labels(agent: &AgentView) -> Option<(String, Vec<String>)> {
+        let pools = &agent.quota.as_ref()?.pools;
+        let remaining = pools.iter().find_map(|pool| {
+            pool.meters
+                .iter()
+                .filter_map(|meter| meter.remaining_percent())
+                .min_by(f64::total_cmp)
+        })?;
+        let percent_left = |remaining: f64| {
+            if remaining > 0. && remaining < 1. {
+                "<1% left".to_owned()
+            } else {
+                format!("{:.0}% left", remaining.floor())
+            }
+        };
+        let mut windows = Vec::new();
+        for pool in pools {
+            let pool_label = pool.label.as_deref().unwrap_or(&pool.pool_id);
+            for meter in &pool.meters {
+                let Some(remaining) = meter.remaining_percent() else {
+                    continue;
+                };
+                let meter_label = meter.label.as_deref().unwrap_or(&meter.meter_id);
+                let mut detail =
+                    format!("{pool_label} · {meter_label} · {}", percent_left(remaining));
+                if let Some(reset) = &meter.resets_at {
+                    let reset = reset.replace('T', " ").replace('Z', " UTC");
+                    detail.push_str(&format!(" · Resets {reset}"));
+                }
+                windows.push(detail);
+            }
+        }
+        Some((percent_left(remaining), windows))
     }
 
     /// Model, effort and context controls shown under the composer.
