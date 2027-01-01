@@ -84,7 +84,7 @@ impl Workspace {
                         })),
                 );
             }
-        } else {
+        } else if let PickerStep::Agents { project_index } = step {
             let matches = self.agent_results(cx);
             let match_count = matches.len();
             if matches.is_empty() && !self.terminal_picker_available(cx) {
@@ -97,8 +97,6 @@ impl Workspace {
                 );
             }
             for (index, agent) in matches.into_iter().enumerate() {
-                let command = agent.command.clone();
-                let name = agent.name.clone();
                 results = results.child(
                     div()
                         .id(("agent-result", index))
@@ -133,14 +131,14 @@ impl Workspace {
                                         .truncate()
                                         .text_sm()
                                         .text_color(palette.color(TEXT))
-                                        .child(agent.name),
+                                        .child(agent.name.clone()),
                                 )
                                 .child(
                                     div()
                                         .truncate()
                                         .text_xs()
                                         .text_color(palette.color(MUTED))
-                                        .child(agent.detail),
+                                        .child(agent.detail.clone()),
                                 ),
                         )
                         .child(
@@ -149,7 +147,7 @@ impl Workspace {
                                 .text_color(palette.color(MUTED)),
                         )
                         .on_click(self.pane_listener(cx, move |this, _, window, cx| {
-                            this.start_agent(command.clone(), Some(name.clone()), window, cx)
+                            this.start_picked_agent(project_index, &agent, window, cx)
                         })),
                 );
             }
@@ -221,8 +219,8 @@ impl Workspace {
                                 .text_color(palette.color(MUTED))
                                 .child(query.trim().to_owned()),
                         )
-                        .on_click(self.pane_listener(cx, |this, _, window, cx| {
-                            this.start_custom_agent(window, cx)
+                        .on_click(self.pane_listener(cx, move |this, _, window, cx| {
+                            this.start_custom_agent(project_index, window, cx)
                         })),
                 );
             }

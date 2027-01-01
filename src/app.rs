@@ -549,6 +549,7 @@ struct Workspace {
     claude_executable: Option<String>,
     agent_executables: BTreeMap<KnownAgent, String>,
     saved_agents: Vec<SavedAgent>,
+    last_picked_agent: Option<SavedAgent>,
     web_connect_url: Option<String>,
     theme_source: ThemeSource,
     settings: Option<settings::SettingsPage>,
@@ -1125,6 +1126,7 @@ impl Workspace {
             claude_executable: config.claude_executable.clone(),
             agent_executables: config.agent_executables.clone(),
             saved_agents: config.saved_agents.clone(),
+            last_picked_agent: config.last_picked_agent,
             web_connect_url: config.web_connect_url.clone(),
             theme_source: config.theme_source,
             settings: None,
@@ -1453,6 +1455,7 @@ impl Workspace {
             claude_executable: self.claude_executable.clone(),
             agent_executables: self.agent_executables.clone(),
             saved_agents: self.saved_agents.clone(),
+            last_picked_agent: self.last_picked_agent.clone(),
             web_connect_url: self.web_connect_url.clone(),
             theme_source: self.theme_source,
             pane_layout: Some(self.saved_pane_layout()),
@@ -1717,16 +1720,22 @@ impl Workspace {
     }
 
     fn agent_results(&self, cx: &Context<Self>) -> Vec<AgentChoice> {
-        let query = self.picker.input.read(cx).value().to_string();
+        let query = self.picker.input.read(cx).value();
+        let query = query.trim();
         let mut agents = self
             .picker
             .available_agents
             .iter()
             .filter_map(|agent| {
-                let command = agent.command.join(" ");
-                let rank = score(query.trim(), &agent.name)
-                    .map(|rank| rank + 30)
-                    .or_else(|| score(query.trim(), &command))?;
+                let rank = if query.is_empty() {
+                    i32::from(self.last_picked_agent.as_ref().is_some_and(|last| {
+                        last.name == agent.name && last.command == agent.command
+                    }))
+                } else {
+                    score(query, &agent.name)
+                        .map(|rank| rank + 30)
+                        .or_else(|| score(query, &agent.command.join(" ")))?
+                };
                 Some((rank, agent.clone()))
             })
             .collect::<Vec<_>>();
@@ -1810,23 +1819,24 @@ impl Workspace {
         }
     }
 
-    fn start_agent(
+    fn start_picked_agent(
         &mut self,
-        command: Vec<String>,
-        name: Option<String>,
+        project_index: usize,
+        agent: &AgentChoice,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let WorkspaceView::NewSession {
-            step: PickerStep::Agents { project_index },
-            ..
-        } = self.view
-        else {
-            self.notice = Some(Notice::Info("Choose a project first".into()));
-            cx.notify();
-            return;
-        };
-        self.start_agent_for_project(project_index, command, name, window, cx);
+        self.last_picked_agent = Some(SavedAgent {
+            name: agent.name.clone(),
+            command: agent.command.clone(),
+        });
+        self.start_agent_for_project(
+            project_index,
+            agent.command.clone(),
+            Some(agent.name.clone()),
+            window,
+            cx,
+        );
     }
 
     fn start_agent_for_project(
@@ -2047,13 +2057,14 @@ impl Workspace {
                 }
             }
             WorkspaceView::NewSession {
-                step: PickerStep::Agents { .. },
+                step: PickerStep::Agents { project_index },
                 ..
             } => {
-                if let Some(agent) = self.agent_results(cx).get(self.picker.selection).cloned() {
-                    self.start_agent(agent.command, Some(agent.name), window, cx);
+                let agents = self.agent_results(cx);
+                if let Some(agent) = agents.get(self.picker.selection) {
+                    self.start_picked_agent(project_index, agent, window, cx);
                 } else if self.terminal_picker_available(cx)
-                    && self.picker.selection == self.agent_results(cx).len()
+                    && self.picker.selection == agents.len()
                 {
                     #[cfg(all(
                         feature = "rio-terminal",
@@ -2061,17 +2072,24 @@ impl Workspace {
                     ))]
                     self.start_project_terminal(window, cx);
                 } else {
-                    self.start_custom_agent(window, cx);
+                    self.start_custom_agent(project_index, window, cx);
                 }
             }
             _ => {}
         }
     }
 
-    fn start_custom_agent(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn start_custom_agent(
+        &mut self,
+        project_index: usize,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let value = self.picker.input.read(cx).value().to_string();
         match shell_words::split(value.trim()) {
-            Ok(command) if !command.is_empty() => self.start_agent(command, None, window, cx),
+            Ok(command) if !command.is_empty() => {
+                self.start_agent_for_project(project_index, command, None, window, cx);
+            }
             _ => {
                 self.notice = Some(Notice::Error(
                     "Enter an ACP executable and its arguments".into(),

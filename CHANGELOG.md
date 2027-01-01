@@ -56,6 +56,8 @@ Notable changes to Agentaps are recorded here.
 
 ### Changed
 
+- The desktop agent picker puts your last choice first across projects and restarts. Press Enter to use it again.
+
 - Keep the built-in terminal responsive during heavy shell output with Rio 0.6.0.
 
 - Keep Mermaid rendering tests reliable on busy machines and verify that expired deadlines cancel rendering.

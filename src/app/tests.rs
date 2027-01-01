@@ -4090,11 +4090,18 @@ fn verify_project_agent_picker(
         workspace.update(cx, |this, cx| {
             let available = std::mem::replace(
                 &mut this.picker.available_agents,
-                vec![AgentChoice {
-                    name: "Test agent".into(),
-                    detail: "Test only".into(),
-                    command: Vec::new(),
-                }],
+                vec![
+                    AgentChoice {
+                        name: "First agent".into(),
+                        detail: "Test only".into(),
+                        command: Vec::new(),
+                    },
+                    AgentChoice {
+                        name: "Test agent".into(),
+                        detail: "Test only".into(),
+                        command: Vec::new(),
+                    },
+                ],
             );
             this.set_view(WorkspaceView::Conversation(previous), window, cx);
             this.conversation.composer.update(cx, |input, cx| {
@@ -4161,10 +4168,11 @@ fn verify_project_agent_picker(
                 "dismissing the chooser keeps its project collapsed"
             );
             this.open_picker(PickerStep::Agents { project_index: 1 }, window, cx);
+            assert_eq!(this.agent_results(cx)[0].name, "First agent");
         })
     });
     cx.run_until_parked();
-    cx.simulate_keystrokes("enter");
+    cx.simulate_keystrokes("down enter");
     cx.update(|window, cx| {
         workspace.update(cx, |this, cx| {
             // An empty command exercises session creation without starting a harness.
@@ -4184,6 +4192,25 @@ fn verify_project_agent_picker(
             );
             this.set_view(WorkspaceView::Empty, window, cx);
             this.open_picker(PickerStep::Agents { project_index: 0 }, window, cx);
+            assert_eq!(this.agent_results(cx)[0].name, "Test agent");
+            this.picker
+                .input
+                .update(cx, |input, cx| input.set_value("agent", window, cx));
+            assert_eq!(this.agent_results(cx)[0].name, "First agent");
+            this.picker
+                .input
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        })
+    });
+    cx.run_until_parked();
+    cx.simulate_keystrokes("enter");
+    cx.update(|window, cx| {
+        workspace.update(cx, |this, cx| {
+            assert_eq!(this.projects[0].agents[3].name, "Test agent");
+            this.set_view(WorkspaceView::Empty, window, cx);
+            this.picker.available_agents[1].command = vec!["different-command".into()];
+            this.open_picker(PickerStep::Agents { project_index: 0 }, window, cx);
+            assert_eq!(this.agent_results(cx)[0].name, "First agent");
             this.back_from_picker(window, cx);
             assert_eq!(
                 this.view,

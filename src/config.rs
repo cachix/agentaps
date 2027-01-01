@@ -271,6 +271,8 @@ pub struct Config {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub saved_agents: Vec<SavedAgent>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_picked_agent: Option<SavedAgent>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub web_connect_url: Option<String>,
     #[serde(default, deserialize_with = "known_or_default")]
     pub theme_source: ThemeSource,
@@ -397,6 +399,7 @@ impl Default for Config {
             claude_executable: None,
             agent_executables: BTreeMap::new(),
             saved_agents: Vec::new(),
+            last_picked_agent: None,
             web_connect_url: None,
             theme_source: ThemeSource::default(),
         }
@@ -799,6 +802,7 @@ mod tests {
         assert!(old.notifications);
         assert!(old.claude_executable.is_none());
         assert!(old.saved_agents.is_empty());
+        assert!(old.last_picked_agent.is_none());
         assert!(old.agent_executables.is_empty());
         assert!(old.web_connect_url.is_none());
         assert_eq!(old.theme_source, ThemeSource::Automatic);
@@ -828,6 +832,10 @@ mod tests {
                 name: "Wrapped Codex".into(),
                 command: vec!["codex-wrapper".into(), "--acp".into()],
             }],
+            last_picked_agent: Some(SavedAgent {
+                name: "Gemini CLI".into(),
+                command: vec!["gemini".into(), "--acp".into()],
+            }),
             web_connect_url: Some("https://example.test/".into()),
             theme_source: ThemeSource::Qt,
             pane_layout: None,
@@ -852,6 +860,7 @@ mod tests {
         assert!(!restored.notifications);
         assert_eq!(restored.claude_executable.as_deref(), Some("/opt/claude"));
         assert_eq!(restored.saved_agents, config.saved_agents);
+        assert_eq!(restored.last_picked_agent, config.last_picked_agent);
         assert_eq!(restored.agent_executables, config.agent_executables);
         assert_eq!(
             restored.web_connect_url.as_deref(),

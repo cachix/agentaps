@@ -119,8 +119,7 @@ impl Workspace {
                         } else {
                             choice.name.clone()
                         };
-                        let command = choice.command.clone();
-                        let name = choice.name.clone();
+                        let choice = choice.clone();
                         let view = view.clone();
                         let mut item = PopupMenuItem::new(label);
                         if let Some(known) = known_agent(&choice.command) {
@@ -132,13 +131,7 @@ impl Workspace {
                                     if !this.activate_session_pane(pane_id, agent_id, cx) {
                                         return;
                                     }
-                                    this.start_agent_for_project(
-                                        project_index,
-                                        command.clone(),
-                                        Some(name.clone()),
-                                        window,
-                                        cx,
-                                    );
+                                    this.start_picked_agent(project_index, &choice, window, cx);
                                 });
                             },
                         ));
