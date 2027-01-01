@@ -78,6 +78,7 @@ impl Workspace {
         let available_agents = self.picker.available_agents.clone();
         let current_command = agent.config.command.clone();
         let current_name = agent.name.clone();
+        let quota = Self::account_quota_labels(agent);
         let pane_id = self.pane_id;
         let agent_id = agent.config.id;
         let view = cx.entity().clone();
@@ -90,11 +91,27 @@ impl Workspace {
                         .map_or_else(|| Icon::new(IconName::Bot), agent_icon),
                 )
                 .label(agent.name.clone())
+                .when_some(quota.as_ref(), |button, (remaining, _)| {
+                    button
+                        .accessibility_label(format!("{current_name}, account quota {remaining}"))
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(palette.color(MUTED))
+                                .child(remaining.clone()),
+                        )
+                })
                 .dropdown_caret(true)
                 .dropdown_menu(move |mut menu, _, _| {
-                    menu = menu
-                        .check_side(gpui_kit::component::Side::Right)
-                        .item(PopupMenuItem::label("Start a new session with"));
+                    menu = menu.check_side(gpui_kit::component::Side::Right);
+                    if let Some((_, windows)) = &quota {
+                        menu = menu.item(PopupMenuItem::label("Account quota"));
+                        for window in windows {
+                            menu = menu.item(PopupMenuItem::label(window.clone()));
+                        }
+                        menu = menu.item(PopupMenuItem::separator());
+                    }
+                    menu = menu.item(PopupMenuItem::label("Start a new session with"));
                     if !available_agents
                         .iter()
                         .any(|choice| choice.command == current_command)
@@ -176,9 +193,7 @@ impl Workspace {
             .min_w(px(0.))
             .items_center()
             .gap_2()
-            .child(
-                Self::render_quota(agent, palette).unwrap_or_else(|| status_badge(agent, palette)),
-            )
+            .child(status_badge(agent, palette))
             .child(agent_selector)
             .child({
                 let agent_id = agent.config.id;
@@ -1468,7 +1483,7 @@ impl Workspace {
         )
     }
 
-    fn render_quota(agent: &AgentView, palette: theme::Palette) -> Option<gpui_kit::Stateful<Div>> {
+    fn account_quota_labels(agent: &AgentView) -> Option<(String, Vec<String>)> {
         let pools = &agent.quota.as_ref()?.pools;
         let remaining = pools.iter().find_map(|pool| {
             pool.meters
@@ -1483,13 +1498,7 @@ impl Workspace {
                 format!("{:.0}% left", remaining.floor())
             }
         };
-        let (status_color, status_label) = status_badge_details(agent);
-        let gauge_color = if agent.has_sidebar_status() {
-            status_color
-        } else {
-            MUTED
-        };
-        let mut details = format!("{} account quota · {status_label}", agent.name);
+        let mut windows = Vec::new();
         for pool in pools {
             let pool_label = pool.label.as_deref().unwrap_or(&pool.pool_id);
             for meter in &pool.meters {
@@ -1497,35 +1506,16 @@ impl Workspace {
                     continue;
                 };
                 let meter_label = meter.label.as_deref().unwrap_or(&meter.meter_id);
-                details.push_str(&format!(
-                    "\n{pool_label} · {meter_label} · {}",
-                    percent_left(remaining)
-                ));
+                let mut detail =
+                    format!("{pool_label} · {meter_label} · {}", percent_left(remaining));
                 if let Some(reset) = &meter.resets_at {
                     let reset = reset.replace('T', " ").replace('Z', " UTC");
-                    details.push_str(&format!(" · Resets {reset}"));
+                    detail.push_str(&format!(" · Resets {reset}"));
                 }
+                windows.push(detail);
             }
         }
-        Some(
-            div()
-                .id(("account-quota", agent.config.id))
-                .flex()
-                .flex_shrink_0()
-                .items_center()
-                .gap_1()
-                .px_1()
-                .text_xs()
-                .text_color(palette.color(MUTED))
-                .whitespace_nowrap()
-                .child(
-                    Icon::new(gpui_kit::assets::IconName::Gauge)
-                        .size(px(14.))
-                        .text_color(palette.color(gauge_color)),
-                )
-                .child(percent_left(remaining))
-                .tooltip(move |window, cx| Tooltip::new(details.clone()).build(window, cx)),
-        )
+        Some((percent_left(remaining), windows))
     }
 
     /// Model, effort and context controls shown under the composer.
