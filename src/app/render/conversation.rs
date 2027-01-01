@@ -1096,6 +1096,7 @@ impl Workspace {
                                 compact_footer,
                                 cx,
                             ))
+                            .children(Self::render_quota(agent, compact_footer))
                             .children(terminal_control),
                     ),
             ),
@@ -1463,6 +1464,60 @@ impl Workspace {
                         }
                     });
                 }),
+        )
+    }
+
+    fn render_quota(agent: &AgentView, compact: bool) -> Option<gpui_kit::Stateful<Div>> {
+        let pools = &agent.quota.as_ref()?.pools;
+        let remaining = pools.iter().find_map(|pool| {
+            pool.meters
+                .iter()
+                .filter_map(|meter| meter.remaining_percent())
+                .min_by(f64::total_cmp)
+        })?;
+        let percent_left = |remaining: f64| {
+            if remaining > 0. && remaining < 1. {
+                "<1% left".to_owned()
+            } else {
+                format!("{:.0}% left", remaining.floor())
+            }
+        };
+        let mut details = format!("{} account quota", agent.name);
+        for pool in pools {
+            let pool_label = pool.label.as_deref().unwrap_or(&pool.pool_id);
+            for meter in &pool.meters {
+                let Some(remaining) = meter.remaining_percent() else {
+                    continue;
+                };
+                let meter_label = meter.label.as_deref().unwrap_or(&meter.meter_id);
+                details.push_str(&format!(
+                    "\n{pool_label} · {meter_label} · {}",
+                    percent_left(remaining)
+                ));
+                if let Some(reset) = &meter.resets_at {
+                    let reset = reset.replace('T', " ").replace('Z', " UTC");
+                    details.push_str(&format!(" · Resets {reset}"));
+                }
+            }
+        }
+        let remaining = percent_left(remaining);
+        let label = if compact {
+            remaining
+        } else {
+            format!("Quota {remaining}")
+        };
+        Some(
+            div()
+                .id(("account-quota", agent.config.id))
+                .flex()
+                .flex_shrink_0()
+                .items_center()
+                .gap_1()
+                .px_1()
+                .whitespace_nowrap()
+                .child(Icon::new(gpui_kit::assets::IconName::Gauge).size(px(14.)))
+                .child(label)
+                .tooltip(move |window, cx| Tooltip::new(details.clone()).build(window, cx)),
         )
     }
 

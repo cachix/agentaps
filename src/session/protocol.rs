@@ -40,6 +40,43 @@ pub(crate) fn initialize_params() -> Value {
     params
 }
 
+pub(super) fn supports_quota(protocol: ProtocolVersion, initialize: &Value) -> bool {
+    match protocol {
+        ProtocolVersion::V1 => initialize["agentCapabilities"]["quota"].is_object(),
+        ProtocolVersion::V2 => initialize["capabilities"]["quota"].is_object(),
+        _ => false,
+    }
+}
+
+// Account quota is still a draft and is absent from the pinned ACP schema.
+#[derive(serde::Deserialize)]
+pub(crate) struct QuotaSnapshot {
+    pub(crate) pools: Vec<QuotaPool>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct QuotaPool {
+    pub(crate) pool_id: String,
+    pub(crate) label: Option<String>,
+    pub(crate) meters: Vec<QuotaMeter>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct QuotaMeter {
+    pub(crate) meter_id: String,
+    pub(crate) label: Option<String>,
+    pub(crate) used_percent: Option<f64>,
+    pub(crate) resets_at: Option<String>,
+}
+
+impl QuotaMeter {
+    pub(crate) fn remaining_percent(&self) -> Option<f64> {
+        self.used_percent.map(|used| (100. - used).clamp(0., 100.))
+    }
+}
+
 pub(super) fn accepts_images(protocol: ProtocolVersion, initialize: &Value) -> bool {
     match protocol {
         ProtocolVersion::V2 => initialize["capabilities"]["session"]["prompt"]["image"].is_object(),
